@@ -3,8 +3,13 @@
 [![pub package](https://img.shields.io/pub/v/ruler_scrubber.svg)](https://pub.dev/packages/ruler_scrubber)
 [![pub points](https://img.shields.io/pub/points/ruler_scrubber)](https://pub.dev/packages/ruler_scrubber/score)
 [![CI](https://github.com/CtrlAltDevelop/ruler_scrubber/actions/workflows/ci.yml/badge.svg)](https://github.com/CtrlAltDevelop/ruler_scrubber/actions/workflows/ci.yml)
-[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](https://github.com/CtrlAltDevelop/ruler_scrubber/blob/main/LICENSE)
+[![license: AGPL-3.0](https://img.shields.io/badge/license-AGPL--3.0-blue.svg)](https://github.com/CtrlAltDevelop/ruler_scrubber/blob/main/LICENSE)
 [![live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ctrlaltdevelop.github.io/ruler_scrubber/)
+[![Dart](https://img.shields.io/badge/Dart-%5E3.12-0175C2?logo=dart&logoColor=white)](https://dart.dev)
+[![Flutter](https://img.shields.io/badge/Flutter-%E2%89%A53.44-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
+[![last commit](https://img.shields.io/github/last-commit/CtrlAltDevelop/ruler_scrubber)](https://github.com/CtrlAltDevelop/ruler_scrubber/commits)
+
+**[Try the live demo →](https://ctrlaltdevelop.github.io/ruler_scrubber/)**
 
 An accessible, performant ruler-style numeric input for Flutter. The ruler
 scrolls under a stationary needle, so a wide range stays scrubbable at a fine
@@ -51,7 +56,7 @@ Or add it to `pubspec.yaml` yourself — it is a runtime dependency:
 
 ```yaml
 dependencies:
-  ruler_scrubber: ">=1.3.0 <2.0.0"
+  ruler_scrubber: ">=1.4.0 <2.0.0"
   material_ui: ">=1.0.0 <2.0.0"
 ```
 
@@ -117,6 +122,7 @@ setting it from anywhere other than the ruler runs the ruler to it.
 | `enableFeedback` | `bool` | Whether crossing a tick clicks. Turn it off on a screen with several scrubbers. |
 | `focusNode`, `autofocus` | `FocusNode?`, `bool` | Take part in an existing focus traversal. |
 | `physics` | `ScrollPhysics?` | Scroll physics for the ruler. Defaults to `ClampingScrollPhysics`. |
+| `fadeEdges` | `bool` | Whether the ticks fade out towards both ends. On by default; off draws a flat ruler. |
 | `style` | `RulerScrubberStyle?` | Colours, card shape and shadows. Defaults to the ambient `ThemeData`. |
 
 `tickStep` and `step` do different jobs and are worth setting separately.
@@ -282,4 +288,4 @@ with; it looks for the macOS ones and fails loudly if it finds none.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+AGPL-3.0-only — see [LICENSE](LICENSE).

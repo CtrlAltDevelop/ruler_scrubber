@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.4.0
+
+- `fadeEdges` turns off the fade towards both ends of the card, for a flat
+  ruler that runs to the edges at full strength. On by default, so nothing
+  changes for an existing scrubber.
+- Faster scrubbing: the tick paints, and the gradient shaders they carry, are
+  built once per size instead of twice on every frame of a scrub.
+- The live demo is linked from the README and published to GitHub Pages from
+  main.
+
 ## 1.3.0
 
 - The `material_ui` floor drops to 1.0.0, the first stable release, so an app

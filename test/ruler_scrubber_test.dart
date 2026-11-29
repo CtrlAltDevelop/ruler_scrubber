@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:ruler_scrubber/ruler_scrubber.dart';
 
 void main() {
+  fadeEdgesTests();
   group('scrubbing', () {
     testWidgets('reports values scrubbed under the needle', (tester) async {
       final values = <double>[];
@@ -465,4 +466,30 @@ Future<void> _scrub(
   }
   await gesture.up();
   await tester.pumpAndSettle();
+}
+
+void fadeEdgesTests() {
+  group('fadeEdges', () {
+    for (final fade in [true, false]) {
+      testWidgets('builds with fadeEdges: $fade', (tester) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: RulerScrubber(
+                value: 5,
+                min: 0,
+                max: 10,
+                tickStep: 1,
+                fadeEdges: fade,
+                labelFormat: (v) => v.toStringAsFixed(0),
+                semanticLabel: 'x',
+                onChanged: (_) {},
+              ),
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+  });
 }

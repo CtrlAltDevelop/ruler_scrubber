@@ -42,6 +42,7 @@ class RulerTicks extends StatefulWidget {
     this.minValue = 0,
     this.tickStep = 1,
     this.textDirection = TextDirection.ltr,
+    this.fadeEdges = true,
   });
 
   /// Where the ruler currently sits. Doubles as the painter's repaint signal.
@@ -81,6 +82,10 @@ class RulerTicks extends StatefulWidget {
   /// Direction the labels' own text runs in. The ruler itself always runs left
   /// to right, the way a number line does in any locale.
   final TextDirection textDirection;
+
+  /// Whether the ticks fade out towards both ends. Off, they are drawn in a
+  /// flat colour, which needs no gradient shader.
+  final bool fadeEdges;
 
   @override
   State<RulerTicks> createState() => _RulerTicksState();
@@ -139,6 +144,7 @@ class _RulerTicksState extends State<RulerTicks> {
           minValue: widget.minValue,
           tickStep: widget.tickStep,
           textDirection: widget.textDirection,
+          fadeEdges: widget.fadeEdges,
           labels: _labels,
         ),
       ),
@@ -159,6 +165,7 @@ class _RulerTicksPainter extends CustomPainter {
     required this.minValue,
     required this.tickStep,
     required this.textDirection,
+    required this.fadeEdges,
     required this.labels,
   }) : super(repaint: scroll);
 
@@ -173,7 +180,15 @@ class _RulerTicksPainter extends CustomPainter {
   final double minValue;
   final double tickStep;
   final TextDirection textDirection;
+  final bool fadeEdges;
   final Map<String, TextPainter> labels;
+
+  // The tick paints, built once per size. Each carries a gradient shader, and
+  // a scrub repaints this painter every frame at an unchanged size — so they
+  // are kept rather than rebuilt (and their shaders re-created) per frame.
+  Size? _paintsSize;
+  Paint? _minorPaint;
+  Paint? _majorPaint;
 
   /// Content offset under the needle. Before the ruler is attached that is the
   /// offset it was seeded with, so the very first frame already reads right.
@@ -190,11 +205,14 @@ class _RulerTicksPainter extends CustomPainter {
   /// A tick paint that is at full strength across the middle of [size] and
   /// fades to nothing at either end.
   Paint _fadedPaint(Color color, Size size) {
-    final edge = _edgeFraction(size.width);
-
-    return Paint()
+    final paint = Paint()
       ..strokeWidth = kRulerTickWidth
       ..strokeCap = StrokeCap.round
+      ..color = color;
+    if (!fadeEdges) return paint;
+
+    final edge = _edgeFraction(size.width);
+    return paint
       ..shader = LinearGradient(
         colors: [color.withAlpha(0), color, color, color.withAlpha(0)],
         stops: [0, edge, 1 - edge, 1],
@@ -205,7 +223,7 @@ class _RulerTicksPainter extends CustomPainter {
   /// fades exactly as the tick it hangs under does.
   double _fadeAt(double x, double width) {
     final edge = _edgeFraction(width);
-    if (edge <= 0) return 1;
+    if (!fadeEdges || edge <= 0) return 1;
 
     final fraction = x / width;
     if (fraction <= 0 || fraction >= 1) return 0;
@@ -256,8 +274,13 @@ class _RulerTicksPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final minor = _fadedPaint(minorColor, size);
-    final major = _fadedPaint(majorColor, size);
+    if (_paintsSize != size) {
+      _paintsSize = size;
+      _minorPaint = _fadedPaint(minorColor, size);
+      _majorPaint = _fadedPaint(majorColor, size);
+    }
+    final minor = _minorPaint!;
+    final major = _majorPaint!;
     final format = labelFormat;
 
     // The needle stands in the middle of the ruler strip, and the ticks are
@@ -316,5 +339,6 @@ class _RulerTicksPainter extends CustomPainter {
       oldDelegate.labelStyle != labelStyle ||
       oldDelegate.minValue != minValue ||
       oldDelegate.tickStep != tickStep ||
-      oldDelegate.textDirection != textDirection;
+      oldDelegate.textDirection != textDirection ||
+      oldDelegate.fadeEdges != fadeEdges;
 }
