@@ -54,6 +54,7 @@ class RulerScrubber extends StatefulWidget {
     this.focusNode,
     this.autofocus = false,
     this.physics,
+    this.fadeEdges = true,
   }) : assert(min <= max, 'min must not be greater than max'),
        assert(tickStep > 0, 'tickStep must be positive'),
        assert(step == null || step > 0, 'step must be positive when given'),
@@ -140,6 +141,10 @@ class RulerScrubber extends StatefulWidget {
   /// every platform: a ruler that bounced off its ends would report values it
   /// does not have, and a range that has run out should feel like one.
   final ScrollPhysics? physics;
+
+  /// Whether the ticks fade out towards both ends of the card. On by default;
+  /// turn it off for a flat ruler that runs to the edges at full strength.
+  final bool fadeEdges;
 
   @override
   State<RulerScrubber> createState() => _RulerScrubberState();
@@ -460,6 +465,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
                 minValue: widget.min,
                 tickStep: _tickStep,
                 textDirection: Directionality.of(context),
+                fadeEdges: widget.fadeEdges,
               ),
               _Needle(
                 color: _isScrubbing
