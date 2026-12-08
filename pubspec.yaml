@@ -1,6 +1,6 @@
 name: ruler_scrubber
 description: A performant, accessible ruler-style numeric scrubber for Flutter.
-version: 1.4.0
+version: 1.4.1
 homepage: https://github.com/CtrlAltDevelop
 repository: https://github.com/CtrlAltDevelop/ruler_scrubber
 documentation: https://ctrlaltdevelop.github.io/ruler_scrubber/
@@ -34,8 +34,8 @@ screenshots:
     path: doc/screenshot_borderless_dark.png
 
 environment:
-  sdk: ^3.12.0
-  flutter: ">=3.44.0"
+  sdk: ^3.14.0
+  flutter: ">=3.50.0"
 
 dependencies:
   flutter:
