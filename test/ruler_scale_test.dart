@@ -50,6 +50,67 @@ void main() {
     });
   });
 
+  group('RulerScale.piecewise', () {
+    final scale = RulerScale.piecewise(const [0, 10, 100, 1000]);
+
+    test('gives each segment an equal share of the ruler', () {
+      expect(scale.toFraction(0, 0, 1000), 0);
+      expect(scale.toFraction(10, 0, 1000), closeTo(1 / 3, 1e-9));
+      expect(scale.toFraction(55, 0, 1000), closeTo(0.5, 1e-9));
+      expect(scale.toFraction(1000, 0, 1000), 1);
+    });
+
+    test('round-trips values across segments', () {
+      for (final v in [0.0, 3.0, 10.0, 42.0, 100.0, 640.0, 1000.0]) {
+        expect(
+          scale.fromFraction(scale.toFraction(v, 0, 1000), 0, 1000),
+          closeTo(v, 1e-9),
+        );
+      }
+    });
+
+    test('is equal to a scale with the same breakpoints', () {
+      expect(scale, RulerScale.piecewise(const [0, 10, 100, 1000]));
+    });
+
+    test('rejects fewer than two or unordered breakpoints', () {
+      expect(() => RulerScale.piecewise(const [1]), throwsAssertionError);
+      expect(() => RulerScale.piecewise(const [0, 5, 5]), throwsAssertionError);
+    });
+  });
+
+  testWidgets('a piecewise ruler spends equal travel on each segment', (
+    tester,
+  ) async {
+    final values = <double>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: Center(
+            child: SizedBox(
+              width: 400,
+              child: RulerScrubber(
+                value: 0,
+                min: 0,
+                max: 1000,
+                tickStep: 10, // 100 ticks, 700px of travel
+                scale: RulerScale.piecewise(const [0, 10, 100, 1000]),
+                onChanged: values.add,
+                semanticLabel: 'Pw',
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.drag(find.byType(RulerScrubber), const Offset(-350, 0));
+    await tester.pumpAndSettle();
+
+    // Halfway along is in the middle segment, near 55; linear would say 500.
+    expect(values.last, closeTo(55, 25));
+  });
+
   testWidgets('a log ruler reports geometric values while scrubbing', (
     tester,
   ) async {

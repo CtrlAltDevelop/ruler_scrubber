@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
+
 /// How a ruler's travel maps onto its value range.
 ///
 /// The default [RulerScale.linear] spaces values evenly. A scale only changes
@@ -15,6 +17,13 @@ abstract class RulerScale {
   /// Even spacing in the logarithm of the value, so each tick multiplies the
   /// value by the same factor. Needs a range whose `min` is above zero.
   const factory RulerScale.logarithmic() = _LogarithmicScale;
+
+  /// Uneven spacing in pieces: [breakpoints] are the values where one segment
+  /// ends and the next begins, and every segment gets an equal share of the
+  /// ruler however wide its value range. `[0, 10, 100, 1000]` gives three
+  /// equal stretches. Give them in increasing order, from the range's `min` to
+  /// its `max`.
+  factory RulerScale.piecewise(List<double> breakpoints) = _PiecewiseScale;
 
   /// Where [value] sits along the ruler, from `0` at [min] to `1` at [max].
   double toFraction(double value, double min, double max);
@@ -63,4 +72,52 @@ class _LogarithmicScale extends RulerScale {
 
   @override
   int get hashCode => 1;
+}
+
+class _PiecewiseScale extends RulerScale {
+  _PiecewiseScale(List<double> breakpoints)
+    : assert(breakpoints.length >= 2, 'needs at least two breakpoints'),
+      assert(
+        _isIncreasing(breakpoints),
+        'breakpoints must be strictly increasing',
+      ),
+      _breakpoints = List.unmodifiable(breakpoints);
+
+  final List<double> _breakpoints;
+
+  static bool _isIncreasing(List<double> values) {
+    for (var i = 1; i < values.length; i++) {
+      if (values[i] <= values[i - 1]) return false;
+    }
+    return true;
+  }
+
+  int get _segments => _breakpoints.length - 1;
+
+  @override
+  double toFraction(double value, double min, double max) {
+    final v = value.clamp(_breakpoints.first, _breakpoints.last);
+    var i = 0;
+    while (i < _segments - 1 && v > _breakpoints[i + 1]) {
+      i++;
+    }
+    final low = _breakpoints[i];
+    final inside = (v - low) / (_breakpoints[i + 1] - low);
+    return (i + inside) / _segments;
+  }
+
+  @override
+  double fromFraction(double fraction, double min, double max) {
+    final scaled = fraction.clamp(0.0, 1.0) * _segments;
+    final i = math.min(scaled.floor(), _segments - 1);
+    final low = _breakpoints[i];
+    return low + (scaled - i) * (_breakpoints[i + 1] - low);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _PiecewiseScale && listEquals(other._breakpoints, _breakpoints);
+
+  @override
+  int get hashCode => Object.hashAll(_breakpoints);
 }
