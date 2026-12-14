@@ -56,7 +56,7 @@ Or add it to `pubspec.yaml` yourself — it is a runtime dependency:
 
 ```yaml
 dependencies:
-  ruler_scrubber: ">=1.6.0 <2.0.0"
+  ruler_scrubber: ">=1.5.0 <2.0.0"
   material_ui: ">=1.0.0 <2.0.0"
 ```
 
