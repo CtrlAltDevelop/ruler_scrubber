@@ -1,5 +1,7 @@
 # ruler_scrubber
 
+**[Try the live demo →](https://ctrlaltdevelop.github.io/ruler_scrubber/)** — the example app, running in your browser.
+
 [![pub package](https://img.shields.io/pub/v/ruler_scrubber.svg)](https://pub.dev/packages/ruler_scrubber)
 [![pub points](https://img.shields.io/pub/points/ruler_scrubber)](https://pub.dev/packages/ruler_scrubber/score)
 [![CI](https://github.com/CtrlAltDevelop/ruler_scrubber/actions/workflows/ci.yml/badge.svg)](https://github.com/CtrlAltDevelop/ruler_scrubber/actions/workflows/ci.yml)
@@ -8,8 +10,6 @@
 [![Dart](https://img.shields.io/badge/Dart-%5E3.12-0175C2?logo=dart&logoColor=white)](https://dart.dev)
 [![Flutter](https://img.shields.io/badge/Flutter-%E2%89%A53.44-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
 [![last commit](https://img.shields.io/github/last-commit/CtrlAltDevelop/ruler_scrubber)](https://github.com/CtrlAltDevelop/ruler_scrubber/commits)
-
-**[Try the live demo →](https://ctrlaltdevelop.github.io/ruler_scrubber/)**
 
 An accessible, performant ruler-style numeric input for Flutter. The ruler
 scrolls under a stationary needle, so a wide range stays scrubbable at a fine
@@ -56,7 +56,7 @@ Or add it to `pubspec.yaml` yourself — it is a runtime dependency:
 
 ```yaml
 dependencies:
-  ruler_scrubber: ">=1.4.0 <2.0.0"
+  ruler_scrubber: ">=1.5.0 <2.0.0"
   material_ui: ">=1.0.0 <2.0.0"
 ```
 
@@ -123,6 +123,13 @@ setting it from anywhere other than the ruler runs the ruler to it.
 | `focusNode`, `autofocus` | `FocusNode?`, `bool` | Take part in an existing focus traversal. |
 | `physics` | `ScrollPhysics?` | Scroll physics for the ruler. Defaults to `ClampingScrollPhysics`. |
 | `fadeEdges` | `bool` | Whether the ticks fade out towards both ends. On by default; off draws a flat ruler. |
+| `axis` | `Axis` | `Axis.vertical` runs the ruler top to bottom (min at the top). Needs a bounded height, or falls back to 200 px. |
+| `snapTargets` | `List<double>` | Values the ruler is pulled onto when a scrub comes close. |
+| `snapThreshold` | `double?` | How close, in value units, counts as close. Defaults to one `tickStep`. |
+| `hapticMode` | `RulerHapticMode` | `everyTick` (default) or `majorTicks` for a firm click on tall ticks only. |
+| `flingVelocityScale` | `double` | Scales the coast after a flick: `0` none, `1` default, above `1` further. |
+| `unit` | `String?` | Unit appended to the spoken value (`5.00 kg`). |
+| `unitOnLabels` | `bool` | Also append `unit` to each tick label. |
 | `style` | `RulerScrubberStyle?` | Colours, card shape and shadows. Defaults to the ambient `ThemeData`. |
 
 `tickStep` and `step` do different jobs and are worth setting separately.
@@ -156,6 +163,26 @@ numbering a ruler keeps text layout off the path of a scrub. Keep the format
 cheap and stable all the same: one that returns something different for every
 tick has nothing to reuse.
 
+### Snapping, haptics, fling and axis
+
+```dart
+RulerScrubber(
+  value: weight,
+  min: 0,
+  max: 200,
+  tickStep: 0.5,
+  unit: 'kg',
+  snapTargets: const [0, 50, 100],   // magnets
+  hapticMode: RulerHapticMode.majorTicks,
+  flingVelocityScale: 0.6,           // a shorter coast
+  axis: Axis.vertical,               // give it a height to fill
+  semanticLabel: 'Weight',
+  onChanged: (v) => setState(() => weight = v),
+)
+```
+
+A vertical ruler fills the height its parent gives it, with min at the top.
+
 ### Styling
 
 Omit `style` and the scrubber derives accessible defaults from the surrounding
@@ -180,6 +207,17 @@ RulerScrubberStyle(
 The card and needle take their `active` treatment while a scrub is in
 progress — including the coast after a flick — so the field being edited is
 obvious in a form full of them.
+
+To draw your own needle, pass `needleBuilder`; it receives `isScrubbing` and the
+state's `color`:
+
+```dart
+RulerScrubber(
+  // ...
+  needleBuilder: (context, {required isScrubbing, required color}) =>
+      Container(width: isScrubbing ? 4 : 2, height: 32, color: color),
+)
+```
 
 #### The border
 
