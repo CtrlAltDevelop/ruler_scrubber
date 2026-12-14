@@ -1,12 +1,5 @@
 # Changelog
 
-## 1.6.0
-
-- `needleBuilder`: draw your own needle. The builder is told `isScrubbing`
-  (true while the ruler moves, including the coast after a flick) and the
-  needle `color` for that state. It is drawn upright and turned for a vertical
-  ruler, and never takes touches. Optional; the default needle is unchanged.
-
 ## 1.5.0
 
 - `snapTargets` and `snapThreshold`: a magnet. A scrub that comes within the
@@ -20,6 +13,14 @@
 - `axis: Axis.vertical`: a vertical ruler, min at the top, labels on the right.
 - Ticks are now chosen by the exported `visibleTickRange`, covered by tests;
   only the ticks on screen are painted however long the range.
+- `scale`: `RulerScale.logarithmic()` spaces values evenly in their logarithm
+  (needs a `min` above zero); `RulerScale.piecewise(breakpoints)` gives every
+  segment between breakpoints an equal share of the ruler. The default
+  `RulerScale.linear()` is unchanged.
+- `needleBuilder`: draw your own needle. The builder is told `isScrubbing`
+  (true while the ruler moves, including the coast after a flick) and the
+  needle `color` for that state. It is drawn upright and turned for a vertical
+  ruler, and never takes touches. Optional; the default needle is unchanged.
 - Every addition is optional and defaults to the previous behaviour.
 
 ## 1.4.1
