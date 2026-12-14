@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'ruler_behavior.dart';
 import 'ruler_scrubber_metrics.dart';
 import 'ruler_scrubber_style.dart';
 import 'ruler_ticks.dart';
@@ -55,6 +56,13 @@ class RulerScrubber extends StatefulWidget {
     this.autofocus = false,
     this.physics,
     this.fadeEdges = true,
+    this.axis = Axis.horizontal,
+    this.snapTargets = const [],
+    this.snapThreshold,
+    this.hapticMode = RulerHapticMode.everyTick,
+    this.flingVelocityScale = 1,
+    this.unit,
+    this.unitOnLabels = false,
   }) : assert(min <= max, 'min must not be greater than max'),
        assert(tickStep > 0, 'tickStep must be positive'),
        assert(step == null || step > 0, 'step must be positive when given'),
@@ -62,7 +70,15 @@ class RulerScrubber extends StatefulWidget {
          labelEvery == null || labelEvery > 0,
          'labelEvery must be positive',
        ),
-       assert(majorTickEvery > 0, 'majorTickEvery must be positive');
+       assert(majorTickEvery > 0, 'majorTickEvery must be positive'),
+       assert(
+         snapThreshold == null || snapThreshold >= 0,
+         'snapThreshold must not be negative',
+       ),
+       assert(
+         flingVelocityScale >= 0,
+         'flingVelocityScale must not be negative',
+       );
 
   /// Where the ruler sits. Clamped into `[min, max]` before it is drawn, so an
   /// out-of-range value cannot scroll the ruler off its ends.
@@ -145,6 +161,37 @@ class RulerScrubber extends StatefulWidget {
   /// Whether the ticks fade out towards both ends of the card. On by default;
   /// turn it off for a flat ruler that runs to the edges at full strength.
   final bool fadeEdges;
+
+  /// The direction the ruler runs in. Vertical runs top to bottom — [min] at
+  /// the top — with the needle on the left and labels on the right. It fills
+  /// the height its parent gives it, or [kRulerVerticalFallbackExtent] when
+  /// that is unbounded.
+  final Axis axis;
+
+  /// Values the ruler is drawn towards like a magnet: a scrub that comes
+  /// within [snapThreshold] of one reports and rests on it exactly.
+  final List<double> snapTargets;
+
+  /// How close, in value units, a scrub must come to a snap target to be
+  /// pulled onto it. Defaults to one [tickStep].
+  final double? snapThreshold;
+
+  /// Which ticks click under the finger. Only matters while [enableFeedback]
+  /// is on.
+  final RulerHapticMode hapticMode;
+
+  /// Scales how far a flick coasts: `1` is the platform's own feel, `0` stops
+  /// the ruler when the finger lifts, above `1` coasts further. Ignored for
+  /// the part of [physics] it cannot wrap — it is applied on top of it.
+  final double flingVelocityScale;
+
+  /// Unit the value is measured in, such as `kg`. Appended to the spoken value
+  /// when [formatValue] is not given, and to every tick label when
+  /// [unitOnLabels] is set.
+  final String? unit;
+
+  /// Whether [unit] is appended to each number printed by [labelFormat].
+  final bool unitOnLabels;
 
   @override
   State<RulerScrubber> createState() => _RulerScrubberState();
@@ -253,10 +300,15 @@ class _RulerScrubberState extends State<RulerScrubber> {
     final fraction = (offset / _travel).clamp(0.0, 1.0);
     final raw = widget.min + fraction * _span;
     final step = widget.step;
-    if (step == null || step <= 0) return raw.clamp(widget.min, widget.max);
+    final onGrid = step == null || step <= 0
+        ? raw
+        : widget.min + ((raw - widget.min) / step).round() * step;
 
-    final snapped = widget.min + ((raw - widget.min) / step).round() * step;
-    return snapped.clamp(widget.min, widget.max);
+    return snapToTargets(
+      onGrid.clamp(widget.min, widget.max),
+      widget.snapTargets,
+      widget.snapThreshold ?? _tickStep,
+    );
   }
 
   /// Puts the ruler at an offset without reporting the frames of the move: a
@@ -291,7 +343,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
     // Tracked even through a run the ruler was sent on, so the first tick of
     // the next scrub is measured from where the ruler actually is.
     final tick = (_controller.offset / kRulerTickSpacing).round();
-    final crossed = tick != _lastTick;
+    final previousTick = _lastTick;
     _lastTick = tick;
 
     // A ruler running to a value it was given has nothing to report: echoing
@@ -300,14 +352,26 @@ class _RulerScrubberState extends State<RulerScrubber> {
 
     // Only under a finger: a ruler running to a value the stepper set should
     // not buzz its way there.
-    if (crossed && _isScrubbing && widget.enableFeedback) {
-      HapticFeedback.selectionClick();
+    if (_isScrubbing && widget.enableFeedback) {
+      _tickFeedback(previousTick, tick);
     }
 
     final value = _valueOf(_controller.offset);
     if (value == widget.value) return;
 
     widget.onChanged(value);
+  }
+
+  void _tickFeedback(int from, int to) {
+    if (from == to) return;
+    switch (widget.hapticMode) {
+      case RulerHapticMode.everyTick:
+        HapticFeedback.selectionClick();
+      case RulerHapticMode.majorTicks:
+        if (crossedMajorTick(from, to, widget.majorTickEvery)) {
+          HapticFeedback.mediumImpact();
+        }
+    }
   }
 
   /// Whether [notification] means the ruler has started or stopped moving. The
@@ -368,8 +432,14 @@ class _RulerScrubberState extends State<RulerScrubber> {
 
   // ── Keyboard and semantics ─────────────────────────────────────────────
 
-  String _spoken(double value) =>
-      widget.formatValue?.call(value) ?? value.toStringAsFixed(2);
+  String _spoken(double value) {
+    final format = widget.formatValue;
+    if (format != null) return format(value);
+    final unit = widget.unit;
+    return unit == null
+        ? value.toStringAsFixed(2)
+        : '${value.toStringAsFixed(2)} $unit';
+  }
 
   /// One press of an arrow key, or of the accessibility increase/decrease
   /// action.
@@ -423,9 +493,30 @@ class _RulerScrubberState extends State<RulerScrubber> {
 
   /// How tall the ruler strip is. Numbering it hangs a row of labels below the
   /// ruler rather than moving the ruler up, so the needle stays where it was.
-  double get _stripHeight => widget.labelFormat == null
-      ? kRulerStripHeight
-      : kRulerStripHeight + kRulerLabelGap + kRulerLabelHeight;
+  bool get _vertical => widget.axis == Axis.vertical;
+
+  double get _stripHeight {
+    if (widget.labelFormat == null) return kRulerStripHeight;
+    final labels = _vertical ? kRulerVerticalLabelWidth : kRulerLabelHeight;
+    return kRulerStripHeight + kRulerLabelGap + labels;
+  }
+
+  /// The label format with the unit appended, when asked for.
+  String Function(double)? get _labelFormat {
+    final format = widget.labelFormat;
+    final unit = widget.unit;
+    if (format == null || unit == null || !widget.unitOnLabels) return format;
+    return (value) => '${format(value)}$unit';
+  }
+
+  ScrollPhysics get _physics {
+    final base = widget.physics ?? const ClampingScrollPhysics();
+    if (widget.flingVelocityScale == 1) return base;
+    return RulerFlingPhysics(
+      parent: base,
+      velocityScale: widget.flingVelocityScale,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -445,51 +536,67 @@ class _RulerScrubberState extends State<RulerScrubber> {
       isActive: _isScrubbing,
       borderColor: borderColor,
       style: style,
+      vertical: _vertical,
       child: SizedBox(
-        height: _stripHeight,
+        height: _vertical ? null : _stripHeight,
+        width: _vertical ? _stripHeight : null,
         child: LayoutBuilder(
-          builder: (context, constraints) => Stack(
-            // Top rather than centre: the labels grow the strip downwards, and
-            // the needle should not drift down with them.
-            alignment: .topCenter,
-            children: [
-              RulerTicks(
-                scroll: _controller,
-                travel: _travel,
-                minorColor: style.minorTickColor,
-                majorColor: style.majorTickColor,
-                labelFormat: widget.labelFormat,
-                majorTickEvery: widget.majorTickEvery,
-                labelEvery: widget.labelEvery ?? widget.majorTickEvery,
-                labelStyle: style.labelStyle,
-                minValue: widget.min,
-                tickStep: _tickStep,
-                textDirection: Directionality.of(context),
-                fadeEdges: widget.fadeEdges,
-              ),
-              _Needle(
-                color: _isScrubbing
-                    ? style.activeBorderColor
-                    : style.needleColor,
-                isActive: _isScrubbing,
-                activeShadows: style.activeNeedleShadows,
-              ),
-              // Last, so it takes the touches: the ruler is scrubbed by
-              // dragging anywhere across the card.
-              IgnorePointer(
-                ignoring: !widget.enabled,
-                child: _RulerGestureLayer(
-                  controller: _controller,
+          builder: (context, constraints) {
+            final unbounded = _vertical && !constraints.hasBoundedHeight;
+            final extent = _vertical
+                ? (unbounded
+                      ? kRulerVerticalFallbackExtent
+                      : constraints.maxHeight)
+                : constraints.maxWidth;
+            final strip = Stack(
+              // Top (or left, vertically) rather than centre: the labels grow
+              // the strip away from the needle, which should not drift with them.
+              alignment: _vertical ? Alignment.centerLeft : Alignment.topCenter,
+              children: [
+                RulerTicks(
+                  scroll: _controller,
                   travel: _travel,
-                  height: _stripHeight,
-                  viewportWidth: constraints.maxWidth,
-                  physics: widget.enabled
-                      ? widget.physics ?? const ClampingScrollPhysics()
-                      : const NeverScrollableScrollPhysics(),
+                  minorColor: style.minorTickColor,
+                  majorColor: style.majorTickColor,
+                  labelFormat: _labelFormat,
+                  majorTickEvery: widget.majorTickEvery,
+                  labelEvery: widget.labelEvery ?? widget.majorTickEvery,
+                  labelStyle: style.labelStyle,
+                  minValue: widget.min,
+                  tickStep: _tickStep,
+                  textDirection: Directionality.of(context),
+                  fadeEdges: widget.fadeEdges,
+                  axis: widget.axis,
                 ),
-              ),
-            ],
-          ),
+                RotatedBox(
+                  quarterTurns: _vertical ? 3 : 0,
+                  child: _Needle(
+                    color: _isScrubbing
+                        ? style.activeBorderColor
+                        : style.needleColor,
+                    isActive: _isScrubbing,
+                    activeShadows: style.activeNeedleShadows,
+                  ),
+                ),
+                // Last, so it takes the touches: the ruler is scrubbed by
+                // dragging anywhere across the card.
+                IgnorePointer(
+                  ignoring: !widget.enabled,
+                  child: _RulerGestureLayer(
+                    controller: _controller,
+                    travel: _travel,
+                    crossExtent: _stripHeight,
+                    viewportExtent: extent,
+                    axis: widget.axis,
+                    physics: widget.enabled
+                        ? _physics
+                        : const NeverScrollableScrollPhysics(),
+                  ),
+                ),
+              ],
+            );
+            return unbounded ? SizedBox(height: extent, child: strip) : strip;
+          },
         ),
       ),
     );
@@ -535,19 +642,22 @@ class _RulerGestureLayer extends StatelessWidget {
   const _RulerGestureLayer({
     required this.controller,
     required this.travel,
-    required this.height,
-    required this.viewportWidth,
+    required this.crossExtent,
+    required this.viewportExtent,
+    required this.axis,
     required this.physics,
   });
 
   final ScrollController controller;
   final double travel;
-  final double height;
-  final double viewportWidth;
+  final double crossExtent;
+  final double viewportExtent;
+  final Axis axis;
   final ScrollPhysics physics;
 
   @override
   Widget build(BuildContext context) {
+    final vertical = axis == Axis.vertical;
     // A number line runs from small to large left to right in every locale, so
     // the ruler is pinned to that direction rather than mirrored with the text
     // around it — which also keeps the offsets the painter reads meaning the
@@ -556,12 +666,17 @@ class _RulerGestureLayer extends StatelessWidget {
       textDirection: TextDirection.ltr,
       child: SingleChildScrollView(
         controller: controller,
-        scrollDirection: .horizontal,
+        scrollDirection: axis,
         physics: physics,
         // Half a viewport of air at each end is what lets the first and last
         // values sit under the needle in the middle rather than at an edge.
-        padding: .symmetric(horizontal: viewportWidth / 2),
-        child: SizedBox(width: travel, height: height),
+        padding: vertical
+            ? EdgeInsets.symmetric(vertical: viewportExtent / 2)
+            : EdgeInsets.symmetric(horizontal: viewportExtent / 2),
+        child: SizedBox(
+          width: vertical ? crossExtent : travel,
+          height: vertical ? travel : crossExtent,
+        ),
       ),
     );
   }
@@ -574,9 +689,11 @@ class _RulerCard extends StatelessWidget {
     required this.isActive,
     required this.borderColor,
     required this.style,
+    required this.vertical,
     required this.child,
   });
 
+  final bool vertical;
   final bool isActive;
   final Color borderColor;
   final RulerScrubberStyle style;
@@ -587,10 +704,15 @@ class _RulerCard extends StatelessWidget {
     return AnimatedContainer(
       duration: kRulerActiveDuration,
       curve: Curves.easeOut,
-      padding: const .symmetric(
-        horizontal: kRulerCardPaddingH,
-        vertical: kRulerCardPaddingV,
-      ),
+      padding: vertical
+          ? const EdgeInsets.symmetric(
+              horizontal: kRulerCardPaddingV,
+              vertical: kRulerCardPaddingH,
+            )
+          : const EdgeInsets.symmetric(
+              horizontal: kRulerCardPaddingH,
+              vertical: kRulerCardPaddingV,
+            ),
       decoration: ShapeDecoration(
         color: style.backgroundColor,
         // The caller's shape, drawn in the scrubber's border colour: the

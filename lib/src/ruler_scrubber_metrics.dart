@@ -98,3 +98,11 @@ const int kRulerPageNudgeMultiple = 10;
 
 /// Opacity a disabled scrubber is drawn at.
 const double kRulerDisabledOpacity = 0.38;
+
+/// Width reserved for the tick labels of a vertical ruler, which hang to the
+/// right of the ticks. Wider than [kRulerLabelHeight] because text is wider
+/// than it is tall.
+const double kRulerVerticalLabelWidth = 28;
+
+/// Length a vertical ruler takes when its parent gives it no height to fill.
+const double kRulerVerticalFallbackExtent = 200;
