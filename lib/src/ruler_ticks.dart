@@ -12,6 +12,27 @@ const int _kLabelFadeSteps = 8;
 /// How many laid-out labels are kept before the cache starts over.
 const int _kLabelCacheLimit = 256;
 
+/// The indices of the ticks that can be on screen: those within half of
+/// [extent] of [offset], clamped to the `[0, travel]` the ruler really has.
+///
+/// The cost of a frame follows this range — about `extent / spacing` ticks —
+/// and not the length of the ruler.
+({int first, int last}) visibleTickRange({
+  required double offset,
+  required double extent,
+  required double travel,
+  required double spacing,
+}) {
+  final half = extent / 2;
+  return (
+    first: math.max(0, ((offset - half) / spacing).ceil()),
+    last: math.min(
+      (travel / spacing).floor(),
+      ((offset + half) / spacing).floor(),
+    ),
+  );
+}
+
 /// The ruler the needle is read against: evenly spaced ticks, every fifth one
 /// taller, travelling under the needle as the value changes, and optionally
 /// numbered.
@@ -43,6 +64,7 @@ class RulerTicks extends StatefulWidget {
     this.tickStep = 1,
     this.textDirection = TextDirection.ltr,
     this.fadeEdges = true,
+    this.axis = Axis.horizontal,
   });
 
   /// Where the ruler currently sits. Doubles as the painter's repaint signal.
@@ -86,6 +108,10 @@ class RulerTicks extends StatefulWidget {
   /// Whether the ticks fade out towards both ends. Off, they are drawn in a
   /// flat colour, which needs no gradient shader.
   final bool fadeEdges;
+
+  /// The direction the ruler runs in. Vertical runs top to bottom, with the
+  /// labels hung to the right.
+  final Axis axis;
 
   @override
   State<RulerTicks> createState() => _RulerTicksState();
@@ -145,6 +171,7 @@ class _RulerTicksState extends State<RulerTicks> {
           tickStep: widget.tickStep,
           textDirection: widget.textDirection,
           fadeEdges: widget.fadeEdges,
+          axis: widget.axis,
           labels: _labels,
         ),
       ),
@@ -166,6 +193,7 @@ class _RulerTicksPainter extends CustomPainter {
     required this.tickStep,
     required this.textDirection,
     required this.fadeEdges,
+    required this.axis,
     required this.labels,
   }) : super(repaint: scroll);
 
@@ -181,7 +209,10 @@ class _RulerTicksPainter extends CustomPainter {
   final double tickStep;
   final TextDirection textDirection;
   final bool fadeEdges;
+  final Axis axis;
   final Map<String, TextPainter> labels;
+
+  bool get _vertical => axis == Axis.vertical;
 
   // The tick paints, built once per size. Each carries a gradient shader, and
   // a scrub repaints this painter every frame at an unchanged size — so they
@@ -211,9 +242,12 @@ class _RulerTicksPainter extends CustomPainter {
       ..color = color;
     if (!fadeEdges) return paint;
 
-    final edge = _edgeFraction(size.width);
+    final along = _vertical ? size.height : size.width;
+    final edge = _edgeFraction(along);
     return paint
       ..shader = LinearGradient(
+        begin: _vertical ? Alignment.topCenter : Alignment.centerLeft,
+        end: _vertical ? Alignment.bottomCenter : Alignment.centerRight,
         colors: [color.withAlpha(0), color, color, color.withAlpha(0)],
         stops: [0, edge, 1 - edge, 1],
       ).createShader(Offset.zero & size);
@@ -289,40 +323,48 @@ class _RulerTicksPainter extends CustomPainter {
     // them grows the scrubber downwards instead of shifting the ruler.
     const center = kRulerCaretHeight + kRulerCaretGap + kRulerNeedleHeight / 2;
     const labelTop = kRulerStripHeight + kRulerLabelGap;
-    final half = size.width / 2;
+    final along = _vertical ? size.height : size.width;
+    final half = along / 2;
 
-    // Content x of a tick is its index times the spacing, and content x sits
-    // at the needle when it equals the offset — so the tick lands half a
-    // viewport further along than the distance between the two.
-    final first = math.max(0, ((_offset - half) / kRulerTickSpacing).ceil());
-    final last = math.min(
-      (travel / kRulerTickSpacing).floor(),
-      ((_offset + half) / kRulerTickSpacing).floor(),
+    // Content position of a tick is its index times the spacing, and content
+    // position sits at the needle when it equals the offset — so the tick
+    // lands half a viewport further along than the distance between the two.
+    final range = visibleTickRange(
+      offset: _offset,
+      extent: along,
+      travel: travel,
+      spacing: kRulerTickSpacing,
     );
 
-    for (var i = first; i <= last; i++) {
-      final x = half - _offset + i * kRulerTickSpacing;
+    for (var i = range.first; i <= range.last; i++) {
+      final position = half - _offset + i * kRulerTickSpacing;
       final isMajor = i % majorTickEvery == 0;
-      final height = isMajor ? kRulerMajorTickHeight : kRulerMinorTickHeight;
+      final length = isMajor ? kRulerMajorTickHeight : kRulerMinorTickHeight;
 
       canvas.drawLine(
-        Offset(x, center - height / 2),
-        Offset(x, center + height / 2),
+        _vertical
+            ? Offset(center - length / 2, position)
+            : Offset(position, center - length / 2),
+        _vertical
+            ? Offset(center + length / 2, position)
+            : Offset(position, center + length / 2),
         isMajor ? major : minor,
       );
 
       if (format == null || labelEvery <= 0 || i % labelEvery != 0) continue;
 
-      final fadeStep = (_fadeAt(x, size.width) * _kLabelFadeSteps).round();
+      final fadeStep = (_fadeAt(position, along) * _kLabelFadeSteps).round();
       if (fadeStep <= 0) continue;
 
       final label = _label(format(minValue + i * tickStep), fadeStep);
       label.paint(
         canvas,
-        Offset(
-          x - label.width / 2,
-          labelTop + (kRulerLabelHeight - label.height) / 2,
-        ),
+        _vertical
+            ? Offset(labelTop, position - label.height / 2)
+            : Offset(
+                position - label.width / 2,
+                labelTop + (kRulerLabelHeight - label.height) / 2,
+              ),
       );
     }
   }
@@ -340,5 +382,6 @@ class _RulerTicksPainter extends CustomPainter {
       oldDelegate.minValue != minValue ||
       oldDelegate.tickStep != tickStep ||
       oldDelegate.textDirection != textDirection ||
-      oldDelegate.fadeEdges != fadeEdges;
+      oldDelegate.fadeEdges != fadeEdges ||
+      oldDelegate.axis != axis;
 }
