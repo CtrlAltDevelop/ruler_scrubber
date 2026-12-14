@@ -208,6 +208,17 @@ The card and needle take their `active` treatment while a scrub is in
 progress — including the coast after a flick — so the field being edited is
 obvious in a form full of them.
 
+To draw your own needle, pass `needleBuilder`; it receives `isScrubbing` and the
+state's `color`:
+
+```dart
+RulerScrubber(
+  // ...
+  needleBuilder: (context, {required isScrubbing, required color}) =>
+      Container(width: isScrubbing ? 4 : 2, height: 32, color: color),
+)
+```
+
 #### The border
 
 `shape` takes any `OutlinedBorder`, so the scrubber can be given the same

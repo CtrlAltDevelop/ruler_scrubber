@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+- `needleBuilder`: draw your own needle. The builder is told `isScrubbing`
+  (true while the ruler moves, including the coast after a flick) and the
+  needle `color` for that state. It is drawn upright and turned for a vertical
+  ruler, and never takes touches. Optional; the default needle is unchanged.
+
 ## 1.5.0
 
 - `snapTargets` and `snapThreshold`: a magnet. A scrub that comes within the
