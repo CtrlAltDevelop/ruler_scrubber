@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0
 
 - `needleBuilder`: draw your own needle. The builder is told `isScrubbing`
   (true while the ruler moves, including the coast after a flick) and the
