@@ -13,6 +13,19 @@ enum RulerHapticMode {
   majorTicks,
 }
 
+/// Builds a custom needle for [RulerScrubber.needleBuilder].
+///
+/// Draw it upright as for a horizontal ruler; a vertical ruler turns it for
+/// you. [color] is the needle colour for the current state and [isScrubbing]
+/// is true while the ruler is moving. The needle is centred on the ruler and
+/// never takes touches.
+typedef RulerNeedleBuilder =
+    Widget Function(
+      BuildContext context, {
+      required bool isScrubbing,
+      required Color color,
+    });
+
 /// Pulls [value] onto the nearest of [targets] when it lies within [threshold]
 /// of it, otherwise returns [value] unchanged.
 ///

@@ -65,6 +65,7 @@ class RulerScrubber extends StatefulWidget {
     this.unit,
     this.unitOnLabels = false,
     this.scale = const RulerScale.linear(),
+    this.needleBuilder,
   }) : assert(min <= max, 'min must not be greater than max'),
        assert(tickStep > 0, 'tickStep must be positive'),
        assert(step == null || step > 0, 'step must be positive when given'),
@@ -198,6 +199,10 @@ class RulerScrubber extends StatefulWidget {
   /// How values are spread along the ruler. Linear by default;
   /// [RulerScale.logarithmic] suits ranges spanning orders of magnitude.
   final RulerScale scale;
+
+  /// Builds the needle in place of the default capped bar. See
+  /// [RulerNeedleBuilder].
+  final RulerNeedleBuilder? needleBuilder;
 
   @override
   State<RulerScrubber> createState() => _RulerScrubberState();
@@ -526,6 +531,21 @@ class _RulerScrubberState extends State<RulerScrubber> {
     );
   }
 
+  Widget _needle(RulerScrubberStyle style) {
+    final color = _isScrubbing ? style.activeBorderColor : style.needleColor;
+    final builder = widget.needleBuilder;
+    if (builder != null) {
+      return IgnorePointer(
+        child: builder(context, isScrubbing: _isScrubbing, color: color),
+      );
+    }
+    return _Needle(
+      color: color,
+      isActive: _isScrubbing,
+      activeShadows: style.activeNeedleShadows,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final value = widget.value.clamp(widget.min, widget.max);
@@ -580,13 +600,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
                 ),
                 RotatedBox(
                   quarterTurns: _vertical ? 3 : 0,
-                  child: _Needle(
-                    color: _isScrubbing
-                        ? style.activeBorderColor
-                        : style.needleColor,
-                    isActive: _isScrubbing,
-                    activeShadows: style.activeNeedleShadows,
-                  ),
+                  child: _needle(style),
                 ),
                 // Last, so it takes the touches: the ruler is scrubbed by
                 // dragging anywhere across the card.
