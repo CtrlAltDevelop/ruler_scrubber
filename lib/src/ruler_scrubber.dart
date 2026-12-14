@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ruler_behavior.dart';
+import 'ruler_scale.dart';
 import 'ruler_scrubber_metrics.dart';
 import 'ruler_scrubber_style.dart';
 import 'ruler_ticks.dart';
@@ -63,6 +64,7 @@ class RulerScrubber extends StatefulWidget {
     this.flingVelocityScale = 1,
     this.unit,
     this.unitOnLabels = false,
+    this.scale = const RulerScale.linear(),
   }) : assert(min <= max, 'min must not be greater than max'),
        assert(tickStep > 0, 'tickStep must be positive'),
        assert(step == null || step > 0, 'step must be positive when given'),
@@ -193,6 +195,10 @@ class RulerScrubber extends StatefulWidget {
   /// Whether [unit] is appended to each number printed by [labelFormat].
   final bool unitOnLabels;
 
+  /// How values are spread along the ruler. Linear by default;
+  /// [RulerScale.logarithmic] suits ranges spanning orders of magnitude.
+  final RulerScale scale;
+
   @override
   State<RulerScrubber> createState() => _RulerScrubberState();
 }
@@ -255,7 +261,8 @@ class _RulerScrubberState extends State<RulerScrubber> {
     // never asked for.
     if (widget.tickStep != _tickStep ||
         widget.min != oldWidget.min ||
-        widget.max != oldWidget.max) {
+        widget.max != oldWidget.max ||
+        widget.scale != oldWidget.scale) {
       if (widget.tickStep != _tickStep) {
         setState(() => _tickStep = widget.tickStep);
       }
@@ -290,7 +297,8 @@ class _RulerScrubberState extends State<RulerScrubber> {
 
   double _offsetOf(double value) {
     if (_travel <= 0) return 0;
-    return ((value - widget.min) / _span).clamp(0.0, 1.0) * _travel;
+    final fraction = widget.scale.toFraction(value, widget.min, widget.max);
+    return fraction.clamp(0.0, 1.0) * _travel;
   }
 
   /// The value an offset along the ruler stands for, snapped to [widget.step].
@@ -298,7 +306,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
     if (_travel <= 0) return widget.min;
 
     final fraction = (offset / _travel).clamp(0.0, 1.0);
-    final raw = widget.min + fraction * _span;
+    final raw = widget.scale.fromFraction(fraction, widget.min, widget.max);
     final step = widget.step;
     final onGrid = step == null || step <= 0
         ? raw
@@ -564,6 +572,8 @@ class _RulerScrubberState extends State<RulerScrubber> {
                   labelStyle: style.labelStyle,
                   minValue: widget.min,
                   tickStep: _tickStep,
+                  scale: widget.scale,
+                  maxValue: widget.max,
                   textDirection: Directionality.of(context),
                   fadeEdges: widget.fadeEdges,
                   axis: widget.axis,

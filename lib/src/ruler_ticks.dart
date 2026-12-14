@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
+import 'ruler_scale.dart';
 import 'ruler_scrubber_metrics.dart';
 
 /// How many steps of opacity a label may be laid out at as it crosses the
@@ -62,6 +63,8 @@ class RulerTicks extends StatefulWidget {
     this.labelStyle,
     this.minValue = 0,
     this.tickStep = 1,
+    this.scale = const RulerScale.linear(),
+    this.maxValue,
     this.textDirection = TextDirection.ltr,
     this.fadeEdges = true,
     this.axis = Axis.horizontal,
@@ -100,6 +103,13 @@ class RulerTicks extends StatefulWidget {
 
   /// How much each tick adds to the value. See [minValue].
   final double tickStep;
+
+  /// How values are spread along the ruler, so labels read what the needle
+  /// would. Linear labels ignore [maxValue].
+  final RulerScale scale;
+
+  /// The value at the ruler's far end. Needed by a non-linear [scale].
+  final double? maxValue;
 
   /// Direction the labels' own text runs in. The ruler itself always runs left
   /// to right, the way a number line does in any locale.
@@ -169,6 +179,8 @@ class _RulerTicksState extends State<RulerTicks> {
           labelStyle: widget.labelStyle,
           minValue: widget.minValue,
           tickStep: widget.tickStep,
+          scale: widget.scale,
+          maxValue: widget.maxValue,
           textDirection: widget.textDirection,
           fadeEdges: widget.fadeEdges,
           axis: widget.axis,
@@ -191,6 +203,8 @@ class _RulerTicksPainter extends CustomPainter {
     required this.labelStyle,
     required this.minValue,
     required this.tickStep,
+    required this.scale,
+    required this.maxValue,
     required this.textDirection,
     required this.fadeEdges,
     required this.axis,
@@ -207,6 +221,8 @@ class _RulerTicksPainter extends CustomPainter {
   final TextStyle? labelStyle;
   final double minValue;
   final double tickStep;
+  final RulerScale scale;
+  final double? maxValue;
   final TextDirection textDirection;
   final bool fadeEdges;
   final Axis axis;
@@ -356,7 +372,7 @@ class _RulerTicksPainter extends CustomPainter {
       final fadeStep = (_fadeAt(position, along) * _kLabelFadeSteps).round();
       if (fadeStep <= 0) continue;
 
-      final label = _label(format(minValue + i * tickStep), fadeStep);
+      final label = _label(format(_valueAt(i)), fadeStep);
       label.paint(
         canvas,
         _vertical
@@ -367,6 +383,16 @@ class _RulerTicksPainter extends CustomPainter {
               ),
       );
     }
+  }
+
+  /// What tick [i] stands for: even steps on a linear scale, otherwise where
+  /// the tick falls along the ruler run through [scale].
+  double _valueAt(int i) {
+    final max = maxValue;
+    if (scale == const RulerScale.linear() || max == null || travel <= 0) {
+      return minValue + i * tickStep;
+    }
+    return scale.fromFraction(i * kRulerTickSpacing / travel, minValue, max);
   }
 
   @override
@@ -381,6 +407,8 @@ class _RulerTicksPainter extends CustomPainter {
       oldDelegate.labelStyle != labelStyle ||
       oldDelegate.minValue != minValue ||
       oldDelegate.tickStep != tickStep ||
+      oldDelegate.scale != scale ||
+      oldDelegate.maxValue != maxValue ||
       oldDelegate.textDirection != textDirection ||
       oldDelegate.fadeEdges != fadeEdges ||
       oldDelegate.axis != axis;
