@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.5.0
+
+- `snapTargets` and `snapThreshold`: a magnet. A scrub that comes within the
+  threshold (one `tickStep` by default) of a target reports and rests on it.
+- `hapticMode`: `RulerHapticMode.majorTicks` clicks firmly on the tall ticks
+  only; `everyTick` (the default) keeps the old behaviour.
+- `flingVelocityScale`: tunes the coast after a flick; `0` stops dead, above
+  `1` coasts further. Exposed as `RulerFlingPhysics` too.
+- `unit` and `unitOnLabels`: a unit appended to the spoken value, and
+  optionally to every tick label.
+- `axis: Axis.vertical`: a vertical ruler, min at the top, labels on the right.
+- Ticks are now chosen by the exported `visibleTickRange`, covered by tests;
+  only the ticks on screen are painted however long the range.
+- Every addition is optional and defaults to the previous behaviour.
+
 ## 1.4.1
 
 - Licensed under BSD-3-Clause. Requires a newer Dart SDK and Flutter; dependencies upgraded. No change to the public API.
