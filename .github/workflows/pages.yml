@@ -1,4 +1,4 @@
-# Publishes the example app to https://ctrlaltdevelop.github.io/ruler_scrubber/
+# Publishes the example app to https://ctrlaltdev.me/ruler_scrubber/
 # when a pull request is merged into main.
 # Repo Settings → Pages → Source must be "GitHub Actions".
 

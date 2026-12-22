@@ -1,15 +1,20 @@
 # ruler_scrubber
 
-**[Try the live demo →](https://ctrlaltdevelop.github.io/ruler_scrubber/)** — the example app, running in your browser.
+<p align="center">
+  <a href="https://ctrlaltdev.me/ruler_scrubber/">
+    <img src="https://img.shields.io/badge/%E2%96%B6_LIVE_DEMO-Try_it_in_your_browser-0175C2?style=for-the-badge&logo=flutter&logoColor=white&labelColor=0F172A" alt="Live demo: try it in your browser" height="44">
+  </a>
+</p>
 
 [![pub package](https://img.shields.io/pub/v/ruler_scrubber.svg)](https://pub.dev/packages/ruler_scrubber)
 [![pub points](https://img.shields.io/pub/points/ruler_scrubber)](https://pub.dev/packages/ruler_scrubber/score)
-[![CI](https://github.com/CtrlAltDevelop/ruler_scrubber/actions/workflows/ci.yml/badge.svg)](https://github.com/CtrlAltDevelop/ruler_scrubber/actions/workflows/ci.yml)
+[![pub likes](https://img.shields.io/pub/likes/ruler_scrubber)](https://pub.dev/packages/ruler_scrubber/score)
+[![CI](https://github.com/CtrlAltDevelop/ruler_scrubber/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/CtrlAltDevelop/ruler_scrubber/actions/workflows/ci.yml?query=branch%3Amain)
 [![license: BSD-3-Clause](https://img.shields.io/badge/license-BSD--3--Clause-blue.svg)](https://github.com/CtrlAltDevelop/ruler_scrubber/blob/main/LICENSE)
-[![live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ctrlaltdevelop.github.io/ruler_scrubber/)
+[![live demo](https://img.shields.io/badge/demo-live-brightgreen)](https://ctrlaltdev.me/ruler_scrubber/)
 [![Dart](https://img.shields.io/badge/Dart-%5E3.12-0175C2?logo=dart&logoColor=white)](https://dart.dev)
 [![Flutter](https://img.shields.io/badge/Flutter-%E2%89%A53.44-02569B?logo=flutter&logoColor=white)](https://flutter.dev)
-[![last commit](https://img.shields.io/github/last-commit/CtrlAltDevelop/ruler_scrubber)](https://github.com/CtrlAltDevelop/ruler_scrubber/commits)
+[![last commit](https://img.shields.io/github/last-commit/CtrlAltDevelop/ruler_scrubber/main)](https://github.com/CtrlAltDevelop/ruler_scrubber/commits/main)
 
 An accessible, performant ruler-style numeric input for Flutter. The ruler
 scrolls under a stationary needle, so a wide range stays scrubbable at a fine
@@ -56,7 +61,7 @@ Or add it to `pubspec.yaml` yourself — it is a runtime dependency:
 
 ```yaml
 dependencies:
-  ruler_scrubber: ">=1.5.0 <2.0.0"
+  ruler_scrubber: ">=1.6.0 <2.0.0"
   material_ui: ">=1.0.0 <2.0.0"
 ```
 
@@ -130,6 +135,15 @@ setting it from anywhere other than the ruler runs the ruler to it.
 | `flingVelocityScale` | `double` | Scales the coast after a flick: `0` none, `1` default, above `1` further. |
 | `unit` | `String?` | Unit appended to the spoken value (`5.00 kg`). |
 | `unitOnLabels` | `bool` | Also append `unit` to each tick label. |
+| `zones` | `List<RulerZone>` | Coloured bands behind the ticks. |
+| `markers` | `List<RulerMarker>` | Labelled lines at particular values. |
+| `selectableMin`, `selectableMax` | `double?` | Limits narrower than the ruler; it springs back from beyond them. |
+| `tapToSelect` | `bool` | Tap a tick to run to its value. |
+| `tickMetrics` | `RulerTickMetrics` | Tick spacing, stroke width and heights. |
+| `enableMouse` | `bool` | Mouse drag and wheel on desktop and web. |
+| `reverse` | `bool` | Values grow right to left, or bottom to top. |
+| `resetValue` | `double?` | The value a double tap sets. |
+| `longPressFineScrub`, `fineScrubFactor` | `bool`, `double` | Hold, then drag, to move more slowly (10x by default). |
 | `style` | `RulerScrubberStyle?` | Colours, card shape and shadows. Defaults to the ambient `ThemeData`. |
 
 `tickStep` and `step` do different jobs and are worth setting separately.
@@ -182,6 +196,41 @@ RulerScrubber(
 ```
 
 A vertical ruler fills the height its parent gives it, with min at the top.
+
+### Zones, markers and limits
+
+```dart
+RulerScrubber(
+  value: speed,
+  min: 0,
+  max: 200,
+  tickStep: 1,
+  zones: const [RulerZone(start: 130, end: 200, color: Color(0x33FF0000))],
+  markers: const [
+    RulerMarker(value: 100, label: 'limit', color: Color(0xFFFF0000)),
+  ],
+  selectableMax: 180,
+  semanticLabel: 'Speed',
+  onChanged: (v) => setState(() => speed = v),
+)
+```
+
+### In a form
+
+`RulerScrubberFormField` holds its own value and saves, validates and resets
+with the enclosing `Form`. It takes the core options of `RulerScrubber`.
+
+```dart
+RulerScrubberFormField(
+  initialValue: 20,
+  min: 0,
+  max: 100,
+  tickStep: 1,
+  semanticLabel: 'Deposit',
+  validator: (v) => v! < 10 ? 'At least 10' : null,
+  onSaved: (v) => deposit = v!,
+)
+```
 
 ### Styling
 
@@ -282,8 +331,9 @@ It is reachable without a finger too. Give it focus — with `autofocus`, with a
 | `Page Up` / `Page Down` | ten nudges |
 | `Home` / `End` | to `min` / `max` |
 
-A nudge is snapped onto the same grid a scrub reports on, so the keyboard
-cannot land on a value a drag never could. The card takes
+A nudge is snapped onto the same grid and `snapTargets` a scrub reports on, so
+the keyboard cannot land on a value a drag never could. On a `reverse`
+horizontal ruler the left and right arrows follow what is on screen. The card takes
 `focusedBorderColor` while it holds focus, and a scrub takes focus, so the
 keyboard picks up where the finger left off.
 

@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.6.0
+
+- New: `zones`, `markers`, `selectableMin` / `selectableMax`, `tapToSelect`,
+  `tickMetrics`, `enableMouse`, `reverse`, `resetValue`, `longPressFineScrub` /
+  `fineScrubFactor` and `RulerScrubberFormField`. All are off by default.
+- Behaviour change: after a scrub the ruler comes to rest on `value`. A parent
+  that ignores or alters `onChanged` now sees the ruler run back to what it
+  holds. Update `value` in `onChanged` or `onChangeEnd` to keep a scrub.
+- Behaviour change: keyboard and accessibility nudges now honour `snapTargets`.
+- Behaviour change: `crossedMajorTick`, and so the `majorTicks` haptic, counts
+  arriving on a major tick in both directions rather than leaving one.
+- Fixed: float rounding could drop the last tick.
+- Fixed: a tap while the ruler was running to a value stranded it mid-way.
+- Tick gradient shaders are reused across rebuilds during a scrub.
+
 ## 1.5.0
 
 - `snapTargets` and `snapThreshold`: a magnet. A scrub that comes within the

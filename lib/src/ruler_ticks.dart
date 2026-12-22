@@ -1,7 +1,9 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'ruler_marks.dart';
 import 'ruler_scale.dart';
 import 'ruler_scrubber_metrics.dart';
 
@@ -28,7 +30,8 @@ const int _kLabelCacheLimit = 256;
   return (
     first: math.max(0, ((offset - half) / spacing).ceil()),
     last: math.min(
-      (travel / spacing).floor(),
+      // The nudge keeps 2.9999999999999996 ticks from losing the third.
+      (travel / spacing + 1e-9).floor(),
       ((offset + half) / spacing).floor(),
     ),
   );
@@ -68,6 +71,10 @@ class RulerTicks extends StatefulWidget {
     this.textDirection = TextDirection.ltr,
     this.fadeEdges = true,
     this.axis = Axis.horizontal,
+    this.zones = const [],
+    this.markers = const [],
+    this.tickMetrics = const RulerTickMetrics(),
+    this.reverse = false,
   });
 
   /// Where the ruler currently sits. Doubles as the painter's repaint signal.
@@ -123,6 +130,18 @@ class RulerTicks extends StatefulWidget {
   /// labels hung to the right.
   final Axis axis;
 
+  /// Coloured bands drawn behind the ticks.
+  final List<RulerZone> zones;
+
+  /// Lines drawn over the ticks, with their labels in the label strip.
+  final List<RulerMarker> markers;
+
+  /// Size and spacing of the ticks.
+  final RulerTickMetrics tickMetrics;
+
+  /// Runs the values right to left, or bottom to top.
+  final bool reverse;
+
   @override
   State<RulerTicks> createState() => _RulerTicksState();
 }
@@ -134,6 +153,10 @@ class _RulerTicksState extends State<RulerTicks> {
   /// the same handful of numbers at the same handful of opacities frame after
   /// frame — so each one is laid out once and then only painted.
   final Map<String, TextPainter> _labels = {};
+
+  /// The tick paints, held here because a parent rebuilding on every
+  /// `onChanged` makes a new painter each frame of a scrub.
+  final _TickPaints _paints = _TickPaints();
 
   @override
   void didUpdateWidget(RulerTicks oldWidget) {
@@ -184,11 +207,23 @@ class _RulerTicksState extends State<RulerTicks> {
           textDirection: widget.textDirection,
           fadeEdges: widget.fadeEdges,
           axis: widget.axis,
+          zones: widget.zones,
+          markers: widget.markers,
+          tickMetrics: widget.tickMetrics,
+          reverse: widget.reverse,
           labels: _labels,
+          paints: _paints,
         ),
       ),
     );
   }
+}
+
+/// The minor and major tick paints, with what their gradients were built for.
+class _TickPaints {
+  Object? key;
+  Paint? minor;
+  Paint? major;
 }
 
 class _RulerTicksPainter extends CustomPainter {
@@ -208,7 +243,12 @@ class _RulerTicksPainter extends CustomPainter {
     required this.textDirection,
     required this.fadeEdges,
     required this.axis,
+    required this.zones,
+    required this.markers,
+    required this.tickMetrics,
+    required this.reverse,
     required this.labels,
+    required this.paints,
   }) : super(repaint: scroll);
 
   final ScrollController scroll;
@@ -227,15 +267,14 @@ class _RulerTicksPainter extends CustomPainter {
   final bool fadeEdges;
   final Axis axis;
   final Map<String, TextPainter> labels;
+  final List<RulerZone> zones;
+  final List<RulerMarker> markers;
+  final RulerTickMetrics tickMetrics;
+  final bool reverse;
 
   bool get _vertical => axis == Axis.vertical;
 
-  // The tick paints, built once per size. Each carries a gradient shader, and
-  // a scrub repaints this painter every frame at an unchanged size — so they
-  // are kept rather than rebuilt (and their shaders re-created) per frame.
-  Size? _paintsSize;
-  Paint? _minorPaint;
-  Paint? _majorPaint;
+  final _TickPaints paints;
 
   /// Content offset under the needle. Before the ruler is attached that is the
   /// offset it was seeded with, so the very first frame already reads right.
@@ -253,7 +292,7 @@ class _RulerTicksPainter extends CustomPainter {
   /// fades to nothing at either end.
   Paint _fadedPaint(Color color, Size size) {
     final paint = Paint()
-      ..strokeWidth = kRulerTickWidth
+      ..strokeWidth = tickMetrics.width
       ..strokeCap = StrokeCap.round
       ..color = color;
     if (!fadeEdges) return paint;
@@ -284,8 +323,8 @@ class _RulerTicksPainter extends CustomPainter {
 
   /// A label laid out at one of [_kLabelFadeSteps] opacities, reused across
   /// frames whenever the same number comes round at the same fade.
-  TextPainter _label(String text, int fadeStep) {
-    final key = '$fadeStep $text';
+  TextPainter _label(String text, int fadeStep, [Color? tint]) {
+    final key = '$fadeStep ${tint?.toARGB32()} $text';
     final cached = labels[key];
     if (cached != null) return cached;
 
@@ -295,7 +334,7 @@ class _RulerTicksPainter extends CustomPainter {
           fontSize: kRulerLabelFontSize,
           fontWeight: FontWeight.w500,
         );
-    final color = base.color ?? majorColor;
+    final color = tint ?? base.color ?? majorColor;
 
     final painter = TextPainter(
       text: TextSpan(
@@ -324,13 +363,22 @@ class _RulerTicksPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (_paintsSize != size) {
-      _paintsSize = size;
-      _minorPaint = _fadedPaint(minorColor, size);
-      _majorPaint = _fadedPaint(majorColor, size);
+    final key = (
+      size,
+      minorColor,
+      majorColor,
+      fadeEdges,
+      axis,
+      tickMetrics.width,
+    );
+    if (paints.key != key) {
+      paints
+        ..key = key
+        ..minor = _fadedPaint(minorColor, size)
+        ..major = _fadedPaint(majorColor, size);
     }
-    final minor = _minorPaint!;
-    final major = _majorPaint!;
+    final minor = paints.minor!;
+    final major = paints.major!;
     final format = labelFormat;
 
     // The needle stands in the middle of the ruler strip, and the ticks are
@@ -349,13 +397,59 @@ class _RulerTicksPainter extends CustomPainter {
       offset: _offset,
       extent: along,
       travel: travel,
-      spacing: kRulerTickSpacing,
+      spacing: tickMetrics.spacing,
     );
 
+    // Where a point [content] pixels along the ruler lands on the canvas.
+    double place(double content) {
+      final forward = half - _offset + content;
+      return reverse ? along - forward : forward;
+    }
+
+    Offset point(double position, double cross) =>
+        _vertical ? Offset(cross, position) : Offset(position, cross);
+
+    for (final zone in zones) {
+      final a = place(_contentOf(zone.start));
+      final b = place(_contentOf(zone.end));
+      final from = math.max(0.0, math.min(a, b));
+      final to = math.min(along, math.max(a, b));
+      if (to <= from) continue;
+      canvas.drawRect(
+        Rect.fromPoints(
+          point(from, center - kRulerNeedleHeight / 2),
+          point(to, center + kRulerNeedleHeight / 2),
+        ),
+        Paint()..color = _faded(zone.color, (from + to) / 2, along),
+      );
+    }
+
+    // Marker labels are placed first, so tick labels can keep out of them.
+    final taken = <({double from, double to})>[];
+    for (final marker in markers) {
+      final position = place(_contentOf(marker.value));
+      final fadeStep = (_fadeAt(position, along) * _kLabelFadeSteps).round();
+      if (fadeStep <= 0) continue;
+
+      canvas.drawLine(
+        point(position, center - kRulerNeedleHeight / 2),
+        point(position, center + kRulerNeedleHeight / 2),
+        Paint()
+          ..strokeWidth = kRulerNeedleWidth
+          ..color = _faded(marker.color, position, along),
+      );
+      final text = marker.label;
+      if (text == null) continue;
+      final label = _label(text, fadeStep, marker.color);
+      taken.add(_paintLabel(canvas, label, position, labelTop));
+    }
+
     for (var i = range.first; i <= range.last; i++) {
-      final position = half - _offset + i * kRulerTickSpacing;
+      final position = place(i * tickMetrics.spacing);
       final isMajor = i % majorTickEvery == 0;
-      final length = isMajor ? kRulerMajorTickHeight : kRulerMinorTickHeight;
+      final length = isMajor
+          ? tickMetrics.majorHeight
+          : tickMetrics.minorHeight;
 
       canvas.drawLine(
         _vertical
@@ -373,16 +467,41 @@ class _RulerTicksPainter extends CustomPainter {
       if (fadeStep <= 0) continue;
 
       final label = _label(format(_valueAt(i)), fadeStep);
-      label.paint(
-        canvas,
-        _vertical
-            ? Offset(labelTop, position - label.height / 2)
-            : Offset(
-                position - label.width / 2,
-                labelTop + (kRulerLabelHeight - label.height) / 2,
-              ),
-      );
+      final extent = _vertical ? label.height : label.width;
+      final from = position - extent / 2;
+      if (taken.any((t) => from < t.to && from + extent > t.from)) continue;
+      _paintLabel(canvas, label, position, labelTop);
     }
+  }
+
+  /// Centres [label] on [position] in the label strip, and says how much of
+  /// the ruler's length it took.
+  ({double from, double to}) _paintLabel(
+    Canvas canvas,
+    TextPainter label,
+    double position,
+    double labelTop,
+  ) {
+    final extent = _vertical ? label.height : label.width;
+    label.paint(
+      canvas,
+      _vertical
+          ? Offset(labelTop, position - label.height / 2)
+          : Offset(
+              position - label.width / 2,
+              labelTop + (kRulerLabelHeight - label.height) / 2,
+            ),
+    );
+    return (from: position - extent / 2, to: position + extent / 2);
+  }
+
+  Color _faded(Color color, double position, double along) =>
+      color.withValues(alpha: color.a * _fadeAt(position, along));
+
+  /// How far along the ruler [value] sits, in pixels.
+  double _contentOf(double value) {
+    final max = maxValue ?? minValue + travel / tickMetrics.spacing * tickStep;
+    return scale.toFraction(value, minValue, max).clamp(0.0, 1.0) * travel;
   }
 
   /// What tick [i] stands for: even steps on a linear scale, otherwise where
@@ -392,7 +511,7 @@ class _RulerTicksPainter extends CustomPainter {
     if (scale == const RulerScale.linear() || max == null || travel <= 0) {
       return minValue + i * tickStep;
     }
-    return scale.fromFraction(i * kRulerTickSpacing / travel, minValue, max);
+    return scale.fromFraction(i * tickMetrics.spacing / travel, minValue, max);
   }
 
   @override
@@ -411,5 +530,9 @@ class _RulerTicksPainter extends CustomPainter {
       oldDelegate.maxValue != maxValue ||
       oldDelegate.textDirection != textDirection ||
       oldDelegate.fadeEdges != fadeEdges ||
-      oldDelegate.axis != axis;
+      oldDelegate.axis != axis ||
+      !listEquals(oldDelegate.zones, zones) ||
+      !listEquals(oldDelegate.markers, markers) ||
+      oldDelegate.tickMetrics != tickMetrics ||
+      oldDelegate.reverse != reverse;
 }
