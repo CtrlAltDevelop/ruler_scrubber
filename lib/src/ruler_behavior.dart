@@ -44,13 +44,13 @@ double snapToTargets(double value, List<double> targets, double threshold) {
   return best;
 }
 
-/// Whether moving from tick [from] to tick [to] passed over a multiple of
-/// [majorEvery].
+/// Whether moving from tick [from] to tick [to] passed over or arrived on a
+/// multiple of [majorEvery]. Leaving one does not count.
 bool crossedMajorTick(int from, int to, int majorEvery) {
   if (from == to) return false;
-  final low = from < to ? from : to;
-  final high = from < to ? to : from;
-  return (high / majorEvery).floor() != (low / majorEvery).floor();
+  return from < to
+      ? (to / majorEvery).floor() != (from / majorEvery).floor()
+      : (to / majorEvery).ceil() != (from / majorEvery).ceil();
 }
 
 /// Scales the velocity a flick hands to the ruler's own [ScrollPhysics].

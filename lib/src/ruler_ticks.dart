@@ -28,7 +28,8 @@ const int _kLabelCacheLimit = 256;
   return (
     first: math.max(0, ((offset - half) / spacing).ceil()),
     last: math.min(
-      (travel / spacing).floor(),
+      // The nudge keeps 2.9999999999999996 ticks from losing the third.
+      (travel / spacing + 1e-9).floor(),
       ((offset + half) / spacing).floor(),
     ),
   );

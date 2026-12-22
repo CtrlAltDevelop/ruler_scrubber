@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -245,6 +244,10 @@ class _RulerScrubberState extends State<RulerScrubber> {
   /// once per frame.
   int _lastTick = 0;
 
+  /// Set when a finger lands on a ruler running to a value: that stops the run,
+  /// and if the finger never scrubs it has to be started again.
+  bool _interruptedRun = false;
+
   @override
   void initState() {
     super.initState();
@@ -415,29 +418,42 @@ class _RulerScrubberState extends State<RulerScrubber> {
     setState(() => _isScrubbing = isScrubbing);
     // Not from inside the notification: the scroll position is still in the
     // middle of going idle, and a run begun there is cancelled by it.
-    if (!isScrubbing) scheduleMicrotask(_restOnValue);
+    if (!isScrubbing) _scheduleRest();
   }
 
-  /// Brings a ruler that has just stopped to rest on the value it reported.
+  /// After the next frame, so a parent has had the chance to answer the last
+  /// [RulerScrubber.onChanged] or [RulerScrubber.onChangeEnd].
+  void _scheduleRest() {
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => _restOnValue())
+      ..ensureVisualUpdate();
+  }
+
+  void _onPointerUp(PointerEvent event) {
+    if (!_interruptedRun) return;
+    _interruptedRun = false;
+    _scheduleRest();
+  }
+
+  /// Brings a ruler that has just stopped to rest on [RulerScrubber.value].
   ///
   /// A scrub is free of the grid until it stops — the finger lands wherever it
   /// lands, and only the reported value is snapped to [RulerScrubber.step] — so
   /// without this the needle would rest between ticks reading a different
-  /// number from the one it reported. It also adopts a scale the parent moved
+  /// number from the one it reported, and a parent that rejected or clamped the
+  /// scrub would be left with a ruler reading something else. It also adopts a scale the parent moved
   /// to mid-scrub, which [didUpdateWidget] had to leave alone until now.
   void _restOnValue() {
     // A finger that landed in the meantime owns the ruler again.
     if (!mounted || _isScrubbing || !_controller.hasClients) return;
 
-    final value = _valueOf(_controller.offset);
-
     if (widget.tickStep != _tickStep) {
       setState(() => _tickStep = widget.tickStep);
-      _jumpTo(_offsetOf(value));
+      _jumpTo(_offsetOf(widget.value));
       return;
     }
 
-    final target = _offsetOf(value);
+    final target = _offsetOf(widget.value);
     if ((target - _controller.offset).abs() >= kRulerSettleTolerance) {
       _settleTo(target);
     }
@@ -458,10 +474,34 @@ class _RulerScrubberState extends State<RulerScrubber> {
   /// action.
   double get _nudge => widget.step ?? (_span * kRulerKeyNudgeFraction);
 
-  void _nudgeBy(double delta) => _moveTo(widget.value + delta);
+  void _nudgeBy(double delta) => _commit(_nudged(delta));
 
-  void _moveTo(double target) {
-    final value = _snap(target).clamp(widget.min, widget.max);
+  /// Where a nudge of [delta] lands: on the grid, and pulled by the snap
+  /// targets as a scrub is — except by the one it is leaving, which would
+  /// otherwise hold the keyboard on it for good.
+  double _nudged(double delta) {
+    final current = widget.value.clamp(widget.min, widget.max);
+    final threshold = widget.snapThreshold ?? _tickStep;
+    final next = snapToTargets(
+      _snap(current + delta).clamp(widget.min, widget.max),
+      widget.snapTargets,
+      threshold,
+    );
+    if ((next - current) * delta > 0) return next;
+    if (!widget.snapTargets.contains(current)) return _snap(current + delta);
+
+    // The first value past the magnet's reach.
+    final step = widget.step;
+    final reach = step == null
+        ? threshold * (1 + 1e-9)
+        : ((threshold / step + 1e-9).floor() + 1) * step;
+    return _snap(current + delta.sign * math.max(delta.abs(), reach));
+  }
+
+  void _moveTo(double target) => _commit(_snap(target));
+
+  void _commit(double target) {
+    final value = target.clamp(widget.min, widget.max);
     if (value == widget.value) return;
 
     widget.onChanged(value);
@@ -635,8 +675,8 @@ class _RulerScrubberState extends State<RulerScrubber> {
       enabled: widget.enabled,
       label: widget.semanticLabel,
       value: _spoken(value),
-      increasedValue: _spoken(math.min(widget.max, value + _nudge)),
-      decreasedValue: _spoken(math.max(widget.min, value - _nudge)),
+      increasedValue: _spoken(_nudged(_nudge).clamp(widget.min, widget.max)),
+      decreasedValue: _spoken(_nudged(-_nudge).clamp(widget.min, widget.max)),
       onIncrease: widget.enabled ? () => _nudgeBy(_nudge) : null,
       onDecrease: widget.enabled ? () => _nudgeBy(-_nudge) : null,
       child: Focus(
@@ -650,7 +690,12 @@ class _RulerScrubberState extends State<RulerScrubber> {
             _onScrollNotification(notification);
             return false;
           },
-          child: scrubber,
+          child: Listener(
+            onPointerDown: (_) => _interruptedRun = _isSettling,
+            onPointerUp: _onPointerUp,
+            onPointerCancel: _onPointerUp,
+            child: scrubber,
+          ),
         ),
       ),
     );
