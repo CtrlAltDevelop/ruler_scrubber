@@ -1,9 +1,13 @@
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'ruler_behavior.dart';
+import 'ruler_chrome.dart';
+import 'ruler_gesture_layer.dart';
+import 'ruler_marks.dart';
 import 'ruler_scale.dart';
 import 'ruler_scrubber_metrics.dart';
 import 'ruler_scrubber_style.dart';
@@ -65,6 +69,17 @@ class RulerScrubber extends StatefulWidget {
     this.unitOnLabels = false,
     this.scale = const RulerScale.linear(),
     this.needleBuilder,
+    this.zones = const [],
+    this.markers = const [],
+    this.selectableMin,
+    this.selectableMax,
+    this.tapToSelect = false,
+    this.tickMetrics = const RulerTickMetrics(),
+    this.enableMouse = false,
+    this.reverse = false,
+    this.resetValue,
+    this.longPressFineScrub = false,
+    this.fineScrubFactor = 10,
   }) : assert(min <= max, 'min must not be greater than max'),
        assert(tickStep > 0, 'tickStep must be positive'),
        assert(step == null || step > 0, 'step must be positive when given'),
@@ -80,7 +95,14 @@ class RulerScrubber extends StatefulWidget {
        assert(
          flingVelocityScale >= 0,
          'flingVelocityScale must not be negative',
-       );
+       ),
+       assert(
+         (selectableMin ?? min) >= min &&
+             (selectableMax ?? max) <= max &&
+             (selectableMin ?? min) <= (selectableMax ?? max),
+         'the selectable range must lie within [min, max]',
+       ),
+       assert(fineScrubFactor >= 1, 'fineScrubFactor must be at least 1');
 
   /// Where the ruler sits. Clamped into `[min, max]` before it is drawn, so an
   /// out-of-range value cannot scroll the ruler off its ends.
@@ -203,6 +225,45 @@ class RulerScrubber extends StatefulWidget {
   /// [RulerNeedleBuilder].
   final RulerNeedleBuilder? needleBuilder;
 
+  /// Coloured bands drawn behind the ticks.
+  final List<RulerZone> zones;
+
+  /// Labelled lines standing at particular values.
+  final List<RulerMarker> markers;
+
+  /// The lowest value that can be chosen, when higher than [min]. The ruler
+  /// still shows the whole range, and springs back from beyond the limit.
+  final double? selectableMin;
+
+  /// The highest value that can be chosen. See [selectableMin].
+  final double? selectableMax;
+
+  /// Whether tapping a tick runs the ruler to its value.
+  final bool tapToSelect;
+
+  /// Size and spacing of the ticks.
+  final RulerTickMetrics tickMetrics;
+
+  /// Whether a mouse can drag the ruler and its wheel can move it, as desktop
+  /// and web users expect. Flutter leaves mouse drags off by default.
+  final bool enableMouse;
+
+  /// Runs the values right to left, or bottom to top when [axis] is vertical.
+  final bool reverse;
+
+  /// The value a double tap sets. `null` — the default — ignores double taps.
+  ///
+  /// Together with [tapToSelect], a single tap waits to see whether a second
+  /// one follows.
+  final double? resetValue;
+
+  /// Whether holding still and then dragging moves the value
+  /// [fineScrubFactor] times more slowly.
+  final bool longPressFineScrub;
+
+  /// How much slower a fine scrub is than an ordinary one.
+  final double fineScrubFactor;
+
   @override
   State<RulerScrubber> createState() => _RulerScrubberState();
 }
@@ -248,11 +309,21 @@ class _RulerScrubberState extends State<RulerScrubber> {
   /// and if the finger never scrubs it has to be started again.
   bool _interruptedRun = false;
 
+  /// True while a long press is moving the ruler finely.
+  bool _isFineScrubbing = false;
+
+  /// Where the ruler was when the fine scrub began.
+  double _fineOrigin = 0;
+
+  /// Whether the last finger down landed on a moving ruler, to stop it.
+  bool _caughtMoving = false;
+
   @override
   void initState() {
     super.initState();
     _controller.addListener(_onScroll);
-    _lastTick = (_controller.initialScrollOffset / kRulerTickSpacing).round();
+    _lastTick = (_controller.initialScrollOffset / widget.tickMetrics.spacing)
+        .round();
   }
 
   @override
@@ -270,7 +341,8 @@ class _RulerScrubberState extends State<RulerScrubber> {
     if (widget.tickStep != _tickStep ||
         widget.min != oldWidget.min ||
         widget.max != oldWidget.max ||
-        widget.scale != oldWidget.scale) {
+        widget.scale != oldWidget.scale ||
+        widget.tickMetrics.spacing != oldWidget.tickMetrics.spacing) {
       if (widget.tickStep != _tickStep) {
         setState(() => _tickStep = widget.tickStep);
       }
@@ -301,7 +373,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
   /// Distance between the ruler's two ends: one tick of spacing for every
   /// [_tickStep] the range covers.
   double get _travel =>
-      _span <= 0 ? 0 : (_span / _tickStep) * kRulerTickSpacing;
+      _span <= 0 ? 0 : (_span / _tickStep) * widget.tickMetrics.spacing;
 
   double _offsetOf(double value) {
     if (_travel <= 0) return 0;
@@ -309,9 +381,12 @@ class _RulerScrubberState extends State<RulerScrubber> {
     return fraction.clamp(0.0, 1.0) * _travel;
   }
 
+  double get _lowest => widget.selectableMin ?? widget.min;
+  double get _highest => widget.selectableMax ?? widget.max;
+
   /// The value an offset along the ruler stands for, snapped to [widget.step].
   double _valueOf(double offset) {
-    if (_travel <= 0) return widget.min;
+    if (_travel <= 0) return _lowest;
 
     final fraction = (offset / _travel).clamp(0.0, 1.0);
     final raw = widget.scale.fromFraction(fraction, widget.min, widget.max);
@@ -324,7 +399,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
       onGrid.clamp(widget.min, widget.max),
       widget.snapTargets,
       widget.snapThreshold ?? _tickStep,
-    );
+    ).clamp(_lowest, _highest);
   }
 
   /// Puts the ruler at an offset without reporting the frames of the move: a
@@ -358,7 +433,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
   void _onScroll() {
     // Tracked even through a run the ruler was sent on, so the first tick of
     // the next scrub is measured from where the ruler actually is.
-    final tick = (_controller.offset / kRulerTickSpacing).round();
+    final tick = (_controller.offset / widget.tickMetrics.spacing).round();
     final previousTick = _lastTick;
     _lastTick = tick;
 
@@ -401,7 +476,8 @@ class _RulerScrubberState extends State<RulerScrubber> {
       _isSettling = false;
       if (widget.enabled) _focusNode.requestFocus();
     }
-    if (_isSettling) return;
+    // A fine scrub moves by jumps, and says itself when it starts and ends.
+    if (_isSettling || _isFineScrubbing) return;
 
     final isScrubbing = switch (notification) {
       ScrollStartNotification() => true,
@@ -483,7 +559,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
     final current = widget.value.clamp(widget.min, widget.max);
     final threshold = widget.snapThreshold ?? _tickStep;
     final next = snapToTargets(
-      _snap(current + delta).clamp(widget.min, widget.max),
+      _snap(current + delta).clamp(_lowest, _highest),
       widget.snapTargets,
       threshold,
     );
@@ -501,7 +577,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
   void _moveTo(double target) => _commit(_snap(target));
 
   void _commit(double target) {
-    final value = target.clamp(widget.min, widget.max);
+    final value = target.clamp(_lowest, _highest);
     if (value == widget.value) return;
 
     widget.onChanged(value);
@@ -523,10 +599,16 @@ class _RulerScrubberState extends State<RulerScrubber> {
     }
 
     final stride = _nudge * kRulerPageNudgeMultiple;
+    // Left and right follow what is on screen; up and down keep their sense.
+    final across = widget.reverse && !_vertical ? -_nudge : _nudge;
     switch (event.logicalKey) {
-      case LogicalKeyboardKey.arrowLeft || LogicalKeyboardKey.arrowDown:
+      case LogicalKeyboardKey.arrowLeft:
+        _nudgeBy(-across);
+      case LogicalKeyboardKey.arrowRight:
+        _nudgeBy(across);
+      case LogicalKeyboardKey.arrowDown:
         _nudgeBy(-_nudge);
-      case LogicalKeyboardKey.arrowRight || LogicalKeyboardKey.arrowUp:
+      case LogicalKeyboardKey.arrowUp:
         _nudgeBy(_nudge);
       case LogicalKeyboardKey.pageDown:
         _nudgeBy(-stride);
@@ -542,6 +624,125 @@ class _RulerScrubberState extends State<RulerScrubber> {
     return KeyEventResult.handled;
   }
 
+  // ── Pointer extras ─────────────────────────────────────────────────────
+
+  /// +1 when values grow the way the screen's coordinates do, -1 when not.
+  double get _direction => widget.reverse ? -1 : 1;
+
+  double _along(Offset offset) => _vertical ? offset.dy : offset.dx;
+
+  void _onPointerDown(PointerDownEvent event) {
+    _interruptedRun = _isSettling;
+    _caughtMoving = _isScrubbing;
+  }
+
+  void _onTapUp(TapUpDetails details, double extent) {
+    // A tap that stops a coasting ruler means stop, not go there.
+    if (_caughtMoving || _travel <= 0 || !_controller.hasClients) return;
+
+    _focusNode.requestFocus();
+    final fromNeedle =
+        (_along(details.localPosition) - extent / 2) * _direction;
+    final spacing = widget.tickMetrics.spacing;
+    final tick = ((_controller.offset + fromNeedle) / spacing).round();
+    _commit(_valueOf(tick * spacing));
+  }
+
+  void _reset() {
+    _focusNode.requestFocus();
+    _commit(widget.resetValue!);
+  }
+
+  void _startFine(LongPressStartDetails details) {
+    if (!_controller.hasClients) return;
+    _focusNode.requestFocus();
+    _settleToken++;
+    _isSettling = false;
+    _isFineScrubbing = true;
+    _fineOrigin = _controller.offset;
+    if (widget.enableFeedback) HapticFeedback.selectionClick();
+    widget.onChangeStart?.call(_valueOf(_fineOrigin));
+    setState(() => _isScrubbing = true);
+  }
+
+  void _moveFine(LongPressMoveUpdateDetails details) {
+    if (!_isFineScrubbing) return;
+    final moved = _along(details.offsetFromOrigin) * _direction;
+    _controller.jumpTo(
+      (_fineOrigin - moved / widget.fineScrubFactor).clamp(0.0, _travel),
+    );
+  }
+
+  void _endFine() {
+    if (!_isFineScrubbing) return;
+    _isFineScrubbing = false;
+    widget.onChangeEnd?.call(_valueOf(_controller.offset));
+    setState(() => _isScrubbing = false);
+    _scheduleRest();
+  }
+
+  /// A wheel notch scrolls the ruler by its own distance. A horizontal ruler
+  /// takes the vertical wheel too, which is the only one most mice have.
+  // shortcut: a delta smaller than half a `step` springs back; accumulate
+  // deltas here if fine-grained wheels need to work with a coarse step.
+  void _onPointerSignal(PointerSignalEvent event) {
+    if (event is! PointerScrollEvent || !_controller.hasClients) return;
+    final delta = event.scrollDelta.dy != 0
+        ? event.scrollDelta.dy
+        : event.scrollDelta.dx;
+    final target = (_controller.offset + delta).clamp(0.0, _travel);
+    // At an end, the wheel is left for the page around the ruler.
+    if (target == _controller.offset) return;
+
+    GestureBinding.instance.pointerSignalResolver.register(event, (_) {
+      _settleToken++;
+      _isSettling = false;
+      _controller.position.pointerScroll(delta);
+    });
+  }
+
+  /// The gesture layer, wrapped in whatever extra gestures were asked for.
+  Widget _gestures(BuildContext context, double extent) {
+    Widget layer = RulerGestureLayer(
+      controller: _controller,
+      travel: _travel,
+      crossExtent: _stripHeight,
+      viewportExtent: extent,
+      axis: widget.axis,
+      reverse: widget.reverse,
+      physics: widget.enabled ? _physics : const NeverScrollableScrollPhysics(),
+    );
+    final tap = widget.tapToSelect;
+    final reset = widget.resetValue != null;
+    final fine = widget.longPressFineScrub;
+    if (tap || reset || fine) {
+      layer = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        // The scrubber already presents itself as a slider.
+        excludeFromSemantics: true,
+        onTapUp: tap ? (details) => _onTapUp(details, extent) : null,
+        onDoubleTap: reset ? _reset : null,
+        onLongPressStart: fine ? _startFine : null,
+        onLongPressMoveUpdate: fine ? _moveFine : null,
+        onLongPressEnd: fine ? (_) => _endFine() : null,
+        child: layer,
+      );
+    }
+    if (widget.enableMouse) {
+      layer = Listener(
+        onPointerSignal: _onPointerSignal,
+        child: ScrollConfiguration(
+          behavior: ScrollConfiguration.of(context).copyWith(
+            scrollbars: false,
+            dragDevices: PointerDeviceKind.values.toSet(),
+          ),
+          child: layer,
+        ),
+      );
+    }
+    return layer;
+  }
+
   // ── Build ──────────────────────────────────────────────────────────────
 
   /// How tall the ruler strip is. Numbering it hangs a row of labels below the
@@ -549,7 +750,8 @@ class _RulerScrubberState extends State<RulerScrubber> {
   bool get _vertical => widget.axis == Axis.vertical;
 
   double get _stripHeight {
-    if (widget.labelFormat == null) return kRulerStripHeight;
+    final marked = widget.markers.any((marker) => marker.label != null);
+    if (widget.labelFormat == null && !marked) return kRulerStripHeight;
     final labels = _vertical ? kRulerVerticalLabelWidth : kRulerLabelHeight;
     return kRulerStripHeight + kRulerLabelGap + labels;
   }
@@ -579,7 +781,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
         child: builder(context, isScrubbing: _isScrubbing, color: color),
       );
     }
-    return _Needle(
+    return RulerNeedle(
       color: color,
       isActive: _isScrubbing,
       activeShadows: style.activeNeedleShadows,
@@ -600,7 +802,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
       _ => style.borderColor,
     };
 
-    Widget scrubber = _RulerCard(
+    Widget scrubber = RulerCard(
       isActive: _isScrubbing,
       borderColor: borderColor,
       style: style,
@@ -637,6 +839,10 @@ class _RulerScrubberState extends State<RulerScrubber> {
                   textDirection: Directionality.of(context),
                   fadeEdges: widget.fadeEdges,
                   axis: widget.axis,
+                  zones: widget.zones,
+                  markers: widget.markers,
+                  tickMetrics: widget.tickMetrics,
+                  reverse: widget.reverse,
                 ),
                 RotatedBox(
                   quarterTurns: _vertical ? 3 : 0,
@@ -646,16 +852,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
                 // dragging anywhere across the card.
                 IgnorePointer(
                   ignoring: !widget.enabled,
-                  child: _RulerGestureLayer(
-                    controller: _controller,
-                    travel: _travel,
-                    crossExtent: _stripHeight,
-                    viewportExtent: extent,
-                    axis: widget.axis,
-                    physics: widget.enabled
-                        ? _physics
-                        : const NeverScrollableScrollPhysics(),
-                  ),
+                  child: _gestures(context, extent),
                 ),
               ],
             );
@@ -675,8 +872,8 @@ class _RulerScrubberState extends State<RulerScrubber> {
       enabled: widget.enabled,
       label: widget.semanticLabel,
       value: _spoken(value),
-      increasedValue: _spoken(_nudged(_nudge).clamp(widget.min, widget.max)),
-      decreasedValue: _spoken(_nudged(-_nudge).clamp(widget.min, widget.max)),
+      increasedValue: _spoken(_nudged(_nudge).clamp(_lowest, _highest)),
+      decreasedValue: _spoken(_nudged(-_nudge).clamp(_lowest, _highest)),
       onIncrease: widget.enabled ? () => _nudgeBy(_nudge) : null,
       onDecrease: widget.enabled ? () => _nudgeBy(-_nudge) : null,
       child: Focus(
@@ -691,175 +888,16 @@ class _RulerScrubberState extends State<RulerScrubber> {
             return false;
           },
           child: Listener(
-            onPointerDown: (_) => _interruptedRun = _isSettling,
+            onPointerDown: _onPointerDown,
             onPointerUp: _onPointerUp,
-            onPointerCancel: _onPointerUp,
+            onPointerCancel: (event) {
+              _endFine();
+              _onPointerUp(event);
+            },
             child: scrubber,
           ),
         ),
       ),
     );
   }
-}
-
-/// The scrollable the ruler's position comes from.
-///
-/// It draws nothing — the ticks are painted behind it from its offset — and
-/// exists only so the ruler inherits the platform's own scrolling: its
-/// friction, its flick and its bounds.
-class _RulerGestureLayer extends StatelessWidget {
-  const _RulerGestureLayer({
-    required this.controller,
-    required this.travel,
-    required this.crossExtent,
-    required this.viewportExtent,
-    required this.axis,
-    required this.physics,
-  });
-
-  final ScrollController controller;
-  final double travel;
-  final double crossExtent;
-  final double viewportExtent;
-  final Axis axis;
-  final ScrollPhysics physics;
-
-  @override
-  Widget build(BuildContext context) {
-    final vertical = axis == Axis.vertical;
-    // A number line runs from small to large left to right in every locale, so
-    // the ruler is pinned to that direction rather than mirrored with the text
-    // around it — which also keeps the offsets the painter reads meaning the
-    // same thing as the offsets this produces.
-    return Directionality(
-      textDirection: TextDirection.ltr,
-      child: SingleChildScrollView(
-        controller: controller,
-        scrollDirection: axis,
-        physics: physics,
-        // Half a viewport of air at each end is what lets the first and last
-        // values sit under the needle in the middle rather than at an edge.
-        padding: vertical
-            ? EdgeInsets.symmetric(vertical: viewportExtent / 2)
-            : EdgeInsets.symmetric(horizontal: viewportExtent / 2),
-        child: SizedBox(
-          width: vertical ? crossExtent : travel,
-          height: vertical ? travel : crossExtent,
-        ),
-      ),
-    );
-  }
-}
-
-/// The bordered card the ruler runs inside, which takes the primary border
-/// and lifts while it is being scrubbed.
-class _RulerCard extends StatelessWidget {
-  const _RulerCard({
-    required this.isActive,
-    required this.borderColor,
-    required this.style,
-    required this.vertical,
-    required this.child,
-  });
-
-  final bool vertical;
-  final bool isActive;
-  final Color borderColor;
-  final RulerScrubberStyle style;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedContainer(
-      duration: kRulerActiveDuration,
-      curve: Curves.easeOut,
-      padding: vertical
-          ? const EdgeInsets.symmetric(
-              horizontal: kRulerCardPaddingV,
-              vertical: kRulerCardPaddingH,
-            )
-          : const EdgeInsets.symmetric(
-              horizontal: kRulerCardPaddingH,
-              vertical: kRulerCardPaddingV,
-            ),
-      decoration: ShapeDecoration(
-        color: style.backgroundColor,
-        // The caller's shape, drawn in the scrubber's border colour: the
-        // corner is theirs, whether it lights up is ours.
-        shape: style.shape.copyWith(
-          side: style.borderless
-              ? BorderSide.none
-              : style.shape.side.copyWith(color: borderColor),
-        ),
-        shadows: isActive ? style.activeShadows : const [],
-      ),
-      child: child,
-    );
-  }
-}
-
-/// The needle the ruler is read against: a capped bar standing in the middle
-/// of the card.
-class _Needle extends StatelessWidget {
-  const _Needle({
-    required this.color,
-    required this.isActive,
-    required this.activeShadows,
-  });
-
-  final Color color;
-  final bool isActive;
-  final List<BoxShadow> activeShadows;
-
-  @override
-  Widget build(BuildContext context) {
-    return IgnorePointer(
-      child: Column(
-        mainAxisSize: .min,
-        spacing: kRulerCaretGap,
-        children: [
-          CustomPaint(
-            size: const Size(kRulerCaretWidth, kRulerCaretHeight),
-            painter: _CaretPainter(color: color),
-          ),
-          AnimatedContainer(
-            duration: kRulerActiveDuration,
-            curve: Curves.easeOut,
-            width: kRulerNeedleWidth,
-            height: kRulerNeedleHeight,
-            decoration: ShapeDecoration(
-              color: color,
-              shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.all(
-                  Radius.circular(kRulerNeedleRadius),
-                ),
-              ),
-              shadows: isActive ? activeShadows : const [],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The triangle that caps the needle, pointing at the value being read.
-class _CaretPainter extends CustomPainter {
-  const _CaretPainter({required this.color});
-
-  final Color color;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path()
-      ..moveTo(0, 0)
-      ..lineTo(size.width, 0)
-      ..lineTo(size.width / 2, size.height)
-      ..close();
-
-    canvas.drawPath(path, Paint()..color = color);
-  }
-
-  @override
-  bool shouldRepaint(_CaretPainter oldDelegate) => oldDelegate.color != color;
 }
