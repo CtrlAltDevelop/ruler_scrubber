@@ -136,6 +136,10 @@ class _RulerTicksState extends State<RulerTicks> {
   /// frame — so each one is laid out once and then only painted.
   final Map<String, TextPainter> _labels = {};
 
+  /// The tick paints, held here because a parent rebuilding on every
+  /// `onChanged` makes a new painter each frame of a scrub.
+  final _TickPaints _paints = _TickPaints();
+
   @override
   void didUpdateWidget(RulerTicks oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -186,10 +190,18 @@ class _RulerTicksState extends State<RulerTicks> {
           fadeEdges: widget.fadeEdges,
           axis: widget.axis,
           labels: _labels,
+          paints: _paints,
         ),
       ),
     );
   }
+}
+
+/// The minor and major tick paints, with what their gradients were built for.
+class _TickPaints {
+  Object? key;
+  Paint? minor;
+  Paint? major;
 }
 
 class _RulerTicksPainter extends CustomPainter {
@@ -210,6 +222,7 @@ class _RulerTicksPainter extends CustomPainter {
     required this.fadeEdges,
     required this.axis,
     required this.labels,
+    required this.paints,
   }) : super(repaint: scroll);
 
   final ScrollController scroll;
@@ -231,12 +244,7 @@ class _RulerTicksPainter extends CustomPainter {
 
   bool get _vertical => axis == Axis.vertical;
 
-  // The tick paints, built once per size. Each carries a gradient shader, and
-  // a scrub repaints this painter every frame at an unchanged size — so they
-  // are kept rather than rebuilt (and their shaders re-created) per frame.
-  Size? _paintsSize;
-  Paint? _minorPaint;
-  Paint? _majorPaint;
+  final _TickPaints paints;
 
   /// Content offset under the needle. Before the ruler is attached that is the
   /// offset it was seeded with, so the very first frame already reads right.
@@ -325,13 +333,15 @@ class _RulerTicksPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (_paintsSize != size) {
-      _paintsSize = size;
-      _minorPaint = _fadedPaint(minorColor, size);
-      _majorPaint = _fadedPaint(majorColor, size);
+    final key = (size, minorColor, majorColor, fadeEdges, axis);
+    if (paints.key != key) {
+      paints
+        ..key = key
+        ..minor = _fadedPaint(minorColor, size)
+        ..major = _fadedPaint(majorColor, size);
     }
-    final minor = _minorPaint!;
-    final major = _majorPaint!;
+    final minor = paints.minor!;
+    final major = paints.major!;
     final format = labelFormat;
 
     // The needle stands in the middle of the ruler strip, and the ticks are
