@@ -25,6 +25,12 @@ abstract class RulerScale {
   /// its `max`.
   factory RulerScale.piecewise(List<double> breakpoints) = _PiecewiseScale;
 
+  /// Spacing on a power curve. An [exponent] above 1 gives the low end of the
+  /// range more of the ruler; below 1, the high end. Unlike
+  /// [RulerScale.logarithmic] it works from zero and below. [exponent] must be
+  /// positive; `1` is linear.
+  const factory RulerScale.power(double exponent) = _PowerScale;
+
   /// Where [value] sits along the ruler, from `0` at [min] to `1` at [max].
   double toFraction(double value, double min, double max);
 
@@ -72,6 +78,31 @@ class _LogarithmicScale extends RulerScale {
 
   @override
   int get hashCode => 1;
+}
+
+class _PowerScale extends RulerScale {
+  const _PowerScale(this.exponent)
+    : assert(exponent > 0, 'exponent must be positive');
+
+  final double exponent;
+
+  @override
+  double toFraction(double value, double min, double max) => max <= min
+      ? 0
+      : math
+            .pow(((value - min) / (max - min)).clamp(0.0, 1.0), 1 / exponent)
+            .toDouble();
+
+  @override
+  double fromFraction(double fraction, double min, double max) =>
+      min + math.pow(fraction.clamp(0.0, 1.0), exponent) * (max - min);
+
+  @override
+  bool operator ==(Object other) =>
+      other is _PowerScale && other.exponent == exponent;
+
+  @override
+  int get hashCode => exponent.hashCode;
 }
 
 class _PiecewiseScale extends RulerScale {

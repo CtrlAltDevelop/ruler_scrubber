@@ -1,5 +1,46 @@
 # Changelog
 
+## 1.7.0 - 2026-12-30
+
+New, all off or unchanged by default:
+
+- `RulerScrubberController` (`controller`): `moveTo`, `nudge`, `focus`,
+  `isScrubbing`.
+- `showStepButtons`: minus and plus buttons; a long press repeats.
+- `allowedValues`: only the listed values can be chosen.
+- `nudgeStep`, `pageStep`: the strides of keys, accessibility actions, buttons
+  and controller nudges.
+- `fillFrom`, `fillColor`: a band from a value to the needle.
+- `unselectableColor`: shades outside `selectableMin` / `selectableMax`.
+- `tickColor`: colours single ticks by value.
+- `mediumTickEvery`: a third tick height.
+- `onTick`: called as a scrub moves onto another tick.
+- `limitFeedback`: a thump on reaching an end of the selectable range.
+- `settleDuration`, `settleCurve`: the run to a value set from outside.
+- `RulerScale.power(exponent)`.
+- `RulerScrubberFormField` now takes every option of `RulerScrubber`.
+- `RulerTicks` also takes `mediumTickEvery`, `tickColor`, `fillFrom` and
+  `fillColor`.
+
+Fixed:
+
+- Changing `enabled`, `tapToSelect`, `resetValue`, `longPressFineScrub` or
+  `enableMouse`, or a vertical ruler's height becoming bounded, rebuilt the
+  scroll view: it threw "ScrollController attached to multiple scroll views"
+  or left the ruler at its first value.
+- Disabling a scrubber mid-scrub rebuilt during layout.
+- The ruler's scroll notifications reached widgets above it, so a vertical
+  ruler could tint an app bar or trigger a refresh indicator. A
+  `NotificationListener` around a scrubber no longer hears them; use
+  `onChangeStart`, `onChanged`, `onChangeEnd` or the controller.
+- Screen readers saw a second, unlabelled scrollable inside the slider.
+- Arrow, Page and Home/End keys held with Ctrl, Alt or Meta were swallowed.
+- A vertical ruler showed a scrollbar on desktop.
+- The run to a new value ignored the platform's reduce-motion setting.
+
+Performance: painting allocates fewer objects per frame (no label cache key
+strings, one shared paint for zones).
+
 ## 1.6.1
 
 No change to the package's API or behaviour.

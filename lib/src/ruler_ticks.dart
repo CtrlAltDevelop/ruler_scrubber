@@ -75,6 +75,10 @@ class RulerTicks extends StatefulWidget {
     this.markers = const [],
     this.tickMetrics = const RulerTickMetrics(),
     this.reverse = false,
+    this.mediumTickEvery,
+    this.tickColor,
+    this.fillFrom,
+    this.fillColor,
   });
 
   /// Where the ruler currently sits. Doubles as the painter's repaint signal.
@@ -142,6 +146,18 @@ class RulerTicks extends StatefulWidget {
   /// Runs the values right to left, or bottom to top.
   final bool reverse;
 
+  /// How many ticks apart the middle-height ones are.
+  final int? mediumTickEvery;
+
+  /// Colours single ticks by value; `null` keeps [minorColor] or [majorColor].
+  final Color? Function(double value)? tickColor;
+
+  /// The value a band is filled from, up to the needle.
+  final double? fillFrom;
+
+  /// Colour of the [fillFrom] band. No band is drawn without one.
+  final Color? fillColor;
+
   @override
   State<RulerTicks> createState() => _RulerTicksState();
 }
@@ -152,7 +168,7 @@ class _RulerTicksState extends State<RulerTicks> {
   /// Laying text out is the expensive half of drawing it, and a scrub redraws
   /// the same handful of numbers at the same handful of opacities frame after
   /// frame — so each one is laid out once and then only painted.
-  final Map<String, TextPainter> _labels = {};
+  final Map<_LabelKey, TextPainter> _labels = {};
 
   /// The tick paints, held here because a parent rebuilding on every
   /// `onChanged` makes a new painter each frame of a scrub.
@@ -211,6 +227,10 @@ class _RulerTicksState extends State<RulerTicks> {
           markers: widget.markers,
           tickMetrics: widget.tickMetrics,
           reverse: widget.reverse,
+          mediumTickEvery: widget.mediumTickEvery,
+          tickColor: widget.tickColor,
+          fillFrom: widget.fillFrom,
+          fillColor: widget.fillColor,
           labels: _labels,
           paints: _paints,
         ),
@@ -218,6 +238,10 @@ class _RulerTicksState extends State<RulerTicks> {
     );
   }
 }
+
+/// What a laid-out label says, how faded it is and its own colour, if any. A
+/// record, so looking one up builds no string.
+typedef _LabelKey = (String text, int fadeStep, Color? tint);
 
 /// The minor and major tick paints, with what their gradients were built for.
 class _TickPaints {
@@ -247,6 +271,10 @@ class _RulerTicksPainter extends CustomPainter {
     required this.markers,
     required this.tickMetrics,
     required this.reverse,
+    required this.mediumTickEvery,
+    required this.tickColor,
+    required this.fillFrom,
+    required this.fillColor,
     required this.labels,
     required this.paints,
   }) : super(repaint: scroll);
@@ -266,7 +294,11 @@ class _RulerTicksPainter extends CustomPainter {
   final TextDirection textDirection;
   final bool fadeEdges;
   final Axis axis;
-  final Map<String, TextPainter> labels;
+  final Map<_LabelKey, TextPainter> labels;
+  final int? mediumTickEvery;
+  final Color? Function(double value)? tickColor;
+  final double? fillFrom;
+  final Color? fillColor;
   final List<RulerZone> zones;
   final List<RulerMarker> markers;
   final RulerTickMetrics tickMetrics;
@@ -324,7 +356,7 @@ class _RulerTicksPainter extends CustomPainter {
   /// A label laid out at one of [_kLabelFadeSteps] opacities, reused across
   /// frames whenever the same number comes round at the same fade.
   TextPainter _label(String text, int fadeStep, [Color? tint]) {
-    final key = '$fadeStep ${tint?.toARGB32()} $text';
+    final key = (text, fadeStep, tint);
     final cached = labels[key];
     if (cached != null) return cached;
 
@@ -409,19 +441,35 @@ class _RulerTicksPainter extends CustomPainter {
     Offset point(double position, double cross) =>
         _vertical ? Offset(cross, position) : Offset(position, cross);
 
-    for (final zone in zones) {
-      final a = place(_contentOf(zone.start));
-      final b = place(_contentOf(zone.end));
+    // One paint for everything drawn in a colour of its own; the canvas copies
+    // it on every call.
+    final own = Paint();
+
+    void band(double a, double b, Color color) {
       final from = math.max(0.0, math.min(a, b));
       final to = math.min(along, math.max(a, b));
-      if (to <= from) continue;
+      if (to <= from) return;
       canvas.drawRect(
         Rect.fromPoints(
           point(from, center - kRulerNeedleHeight / 2),
           point(to, center + kRulerNeedleHeight / 2),
         ),
-        Paint()..color = _faded(zone.color, (from + to) / 2, along),
+        own..color = _faded(color, (from + to) / 2, along),
       );
+    }
+
+    for (final zone in zones) {
+      band(
+        place(_contentOf(zone.start)),
+        place(_contentOf(zone.end)),
+        zone.color,
+      );
+    }
+    final origin = fillFrom;
+    final fill = fillColor;
+    // The needle stands at the middle whichever way the values run.
+    if (origin != null && fill != null) {
+      band(place(_contentOf(origin)), half, fill);
     }
 
     // Marker labels are placed first, so tick labels can keep out of them.
@@ -447,9 +495,13 @@ class _RulerTicksPainter extends CustomPainter {
     for (var i = range.first; i <= range.last; i++) {
       final position = place(i * tickMetrics.spacing);
       final isMajor = i % majorTickEvery == 0;
+      final medium = mediumTickEvery;
       final length = isMajor
           ? tickMetrics.majorHeight
+          : medium != null && i % medium == 0
+          ? (tickMetrics.minorHeight + tickMetrics.majorHeight) / 2
           : tickMetrics.minorHeight;
+      final color = tickColor?.call(_valueAt(i));
 
       canvas.drawLine(
         _vertical
@@ -458,7 +510,12 @@ class _RulerTicksPainter extends CustomPainter {
         _vertical
             ? Offset(center + length / 2, position)
             : Offset(position, center + length / 2),
-        isMajor ? major : minor,
+        color == null
+            ? (isMajor ? major : minor)
+            : (own
+                ..strokeWidth = tickMetrics.width
+                ..strokeCap = StrokeCap.round
+                ..color = _faded(color, position, along)),
       );
 
       if (format == null || labelEvery <= 0 || i % labelEvery != 0) continue;
@@ -534,5 +591,10 @@ class _RulerTicksPainter extends CustomPainter {
       !listEquals(oldDelegate.zones, zones) ||
       !listEquals(oldDelegate.markers, markers) ||
       oldDelegate.tickMetrics != tickMetrics ||
-      oldDelegate.reverse != reverse;
+      oldDelegate.reverse != reverse ||
+      oldDelegate.mediumTickEvery != mediumTickEvery ||
+      // The same function may answer differently after a rebuild.
+      tickColor != null ||
+      oldDelegate.fillFrom != fillFrom ||
+      oldDelegate.fillColor != fillColor;
 }

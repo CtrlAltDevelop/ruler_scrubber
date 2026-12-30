@@ -55,6 +55,16 @@ class _ExamplePageState extends State<ExamplePage> {
   double _price = 24.50;
   double _percent = 15;
   double _temperature = 21.5;
+  double _exposure = 0;
+  double _iso = 400;
+
+  final RulerScrubberController _isoController = RulerScrubberController();
+
+  @override
+  void dispose() {
+    _isoController.dispose();
+    super.dispose();
+  }
 
   /// The last value each scrubber came to rest on, so the difference between
   /// [RulerScrubber.onChanged] and [RulerScrubber.onChangeEnd] is visible.
@@ -115,6 +125,7 @@ class _ExamplePageState extends State<ExamplePage> {
                     // So the arrow keys, Page Up/Down and Home/End work
                     // without a click first on a desktop build.
                     autofocus: true,
+                    showStepButtons: true,
                     semanticLabel: 'Price',
                     formatValue: (value) =>
                         '${value.toStringAsFixed(2)} pounds',
@@ -143,6 +154,54 @@ class _ExamplePageState extends State<ExamplePage> {
                     semanticLabel: 'Deposit percentage',
                     formatValue: (value) => '${value.round()} percent',
                     onChanged: (value) => setState(() => _percent = value),
+                  ),
+                ),
+
+                // Filled from zero, with three sizes of tick and a limit.
+                _Field(
+                  label: 'Exposure',
+                  readout: '${_exposure.toStringAsFixed(1)} EV',
+                  caption: 'fillFrom, mediumTickEvery and a shaded limit.',
+                  child: RulerScrubber(
+                    value: _exposure,
+                    min: -3,
+                    max: 3,
+                    step: 0.1,
+                    tickStep: 0.1,
+                    mediumTickEvery: 5,
+                    majorTickEvery: 10,
+                    fillFrom: 0,
+                    selectableMax: 2,
+                    unselectableColor: theme.colorScheme.errorContainer,
+                    limitFeedback: true,
+                    semanticLabel: 'Exposure',
+                    onChanged: (value) => setState(() => _exposure = value),
+                  ),
+                ),
+
+                // Only real ISO speeds, with a controller behind the button.
+                _Field(
+                  label: 'ISO',
+                  readout: _iso.round().toString(),
+                  caption: 'allowedValues and a RulerScrubberController.',
+                  child: Column(
+                    children: [
+                      RulerScrubber(
+                        value: _iso,
+                        min: 100,
+                        max: 3200,
+                        tickStep: 50,
+                        allowedValues: const [100, 200, 400, 800, 1600, 3200],
+                        controller: _isoController,
+                        semanticLabel: 'ISO',
+                        formatValue: (value) => 'ISO ${value.round()}',
+                        onChanged: (value) => setState(() => _iso = value),
+                      ),
+                      TextButton(
+                        onPressed: () => _isoController.moveTo(400),
+                        child: const Text('Reset to 400'),
+                      ),
+                    ],
                   ),
                 ),
 

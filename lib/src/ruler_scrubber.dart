@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -11,7 +13,10 @@ import 'ruler_marks.dart';
 import 'ruler_scale.dart';
 import 'ruler_scrubber_metrics.dart';
 import 'ruler_scrubber_style.dart';
+import 'ruler_step_button.dart';
 import 'ruler_ticks.dart';
+
+part 'ruler_controller.dart';
 
 /// The control the calculator tools scrub their inputs with: a ruler that
 /// travels under a needle standing still in the middle of the card.
@@ -80,6 +85,20 @@ class RulerScrubber extends StatefulWidget {
     this.resetValue,
     this.longPressFineScrub = false,
     this.fineScrubFactor = 10,
+    this.controller,
+    this.onTick,
+    this.limitFeedback = false,
+    this.allowedValues = const [],
+    this.nudgeStep,
+    this.pageStep,
+    this.showStepButtons = false,
+    this.fillFrom,
+    this.fillColor,
+    this.unselectableColor,
+    this.tickColor,
+    this.mediumTickEvery,
+    this.settleDuration = kRulerSettleDuration,
+    this.settleCurve = Curves.easeOutCubic,
   }) : assert(min <= max, 'min must not be greater than max'),
        assert(tickStep > 0, 'tickStep must be positive'),
        assert(step == null || step > 0, 'step must be positive when given'),
@@ -102,7 +121,19 @@ class RulerScrubber extends StatefulWidget {
              (selectableMin ?? min) <= (selectableMax ?? max),
          'the selectable range must lie within [min, max]',
        ),
-       assert(fineScrubFactor >= 1, 'fineScrubFactor must be at least 1');
+       assert(fineScrubFactor >= 1, 'fineScrubFactor must be at least 1'),
+       assert(
+         nudgeStep == null || (nudgeStep > 0 && nudgeStep >= (step ?? 0)),
+         'nudgeStep must be positive and at least step',
+       ),
+       assert(
+         pageStep == null || (pageStep > 0 && pageStep >= (step ?? 0)),
+         'pageStep must be positive and at least step',
+       ),
+       assert(
+         mediumTickEvery == null || mediumTickEvery > 0,
+         'mediumTickEvery must be positive',
+       );
 
   /// Where the ruler sits. Clamped into `[min, max]` before it is drawn, so an
   /// out-of-range value cannot scroll the ruler off its ends.
@@ -264,6 +295,64 @@ class RulerScrubber extends StatefulWidget {
   /// How much slower a fine scrub is than an ordinary one.
   final double fineScrubFactor;
 
+  /// Moves the scrubber from code and reports whether it is being scrubbed.
+  final RulerScrubberController? controller;
+
+  /// Called with the value each time a scrub brings the needle onto another
+  /// tick, for a sound or an effect of your own. Independent of
+  /// [enableFeedback].
+  final ValueChanged<double>? onTick;
+
+  /// Whether a scrub that reaches either end of the selectable range thumps
+  /// once. Silent when [enableFeedback] is off.
+  final bool limitFeedback;
+
+  /// When not empty, the only values that can be chosen, such as ISO speeds.
+  /// A scrub reports the nearest of them and rests on it, and each nudge moves
+  /// to the next one. Values outside the selectable range are ignored (if none
+  /// is inside it, the whole list is), and [step] and [snapTargets] do not
+  /// apply.
+  final List<double> allowedValues;
+
+  /// How far one arrow key press, accessibility action, step button or
+  /// controller nudge moves. Defaults to [step], or a twentieth of the range.
+  final double? nudgeStep;
+
+  /// How far Page Up and Page Down move. Defaults to ten nudges.
+  final double? pageStep;
+
+  /// Whether to put minus and plus buttons at the two ends of the card. Each
+  /// press is one nudge, and holding one repeats it.
+  final bool showStepButtons;
+
+  /// When given, a band is filled between this value and the needle, as on a
+  /// balance or exposure control that reads from zero.
+  final double? fillFrom;
+
+  /// Colour of the [fillFrom] band. Defaults to a translucent
+  /// [RulerScrubberStyle.activeBorderColor].
+  final Color? fillColor;
+
+  /// When given, shades the parts of the ruler outside [selectableMin] and
+  /// [selectableMax].
+  final Color? unselectableColor;
+
+  /// Colours single ticks by the value they stand for. Return `null` to keep
+  /// the style's colour. Called for every visible tick on every frame, so keep
+  /// it cheap.
+  final Color? Function(double value)? tickColor;
+
+  /// How many ticks apart the middle-height ones are, for a ruler with three
+  /// sizes of mark. A major tick wins where the two meet.
+  final int? mediumTickEvery;
+
+  /// How long the ruler takes to run to a value set from outside.
+  /// [Duration.zero] jumps, as does the platform's reduce-motion setting.
+  final Duration settleDuration;
+
+  /// Easing of that run.
+  final Curve settleCurve;
+
   @override
   State<RulerScrubber> createState() => _RulerScrubberState();
 }
@@ -277,6 +366,10 @@ class _RulerScrubberState extends State<RulerScrubber> {
   late final ScrollController _controller = ScrollController(
     initialScrollOffset: _offsetOf(widget.value),
   );
+
+  /// Moves the scroll view, position and all, when what wraps it changes —
+  /// `enabled`, or an optional gesture — instead of building a second one.
+  final GlobalKey _layerKey = GlobalKey();
 
   FocusNode? _internalFocusNode;
   FocusNode get _focusNode =>
@@ -318,10 +411,34 @@ class _RulerScrubberState extends State<RulerScrubber> {
   /// Whether the last finger down landed on a moving ruler, to stop it.
   bool _caughtMoving = false;
 
+  /// Whether the scrub is at an end of the selectable range.
+  bool _isAtLimit = false;
+
+  /// [RulerScrubber.allowedValues] within the selectable range, in order.
+  late List<double> _allowed = _sortedAllowed();
+
+  List<double> _sortedAllowed() => [
+    for (final value in widget.allowedValues)
+      if (value >= _lowest && value <= _highest) value,
+  ]..sort();
+
+  /// The allowed value closest to [value], or [value] when there is no list.
+  double _nearestAllowed(double value) => _allowed.isEmpty
+      ? value
+      : _allowed.reduce(
+          (a, b) => (b - value).abs() < (a - value).abs() ? b : a,
+        );
+
+  void _setScrubbing(bool value) {
+    setState(() => _isScrubbing = value);
+    widget.controller?._changed();
+  }
+
   @override
   void initState() {
     super.initState();
     _controller.addListener(_onScroll);
+    widget.controller?._state = this;
     _lastTick = (_controller.initialScrollOffset / widget.tickMetrics.spacing)
         .round();
   }
@@ -329,6 +446,26 @@ class _RulerScrubberState extends State<RulerScrubber> {
   @override
   void didUpdateWidget(RulerScrubber oldWidget) {
     super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.controller != widget.controller) {
+      if (oldWidget.controller?._state == this) {
+        oldWidget.controller?._state = null;
+      }
+      widget.controller?._state = this;
+    }
+    if (!listEquals(oldWidget.allowedValues, widget.allowedValues) ||
+        oldWidget.selectableMin != widget.selectableMin ||
+        oldWidget.selectableMax != widget.selectableMax ||
+        oldWidget.min != widget.min ||
+        oldWidget.max != widget.max) {
+      _allowed = _sortedAllowed();
+    }
+    // The long press that would end a fine scrub goes with its recognizer.
+    if (_isFineScrubbing && (!widget.enabled || !widget.longPressFineScrub)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _endFine();
+      });
+    }
 
     // A scrub owns the ruler until it stops: running towards the value the
     // parent echoes back would fight the finger.
@@ -360,6 +497,17 @@ class _RulerScrubberState extends State<RulerScrubber> {
 
   @override
   void dispose() {
+    final controller = widget.controller;
+    if (controller?._state == this) {
+      controller!._state = null;
+      // Listeners were last told it was scrubbing. Told after the frame, as
+      // one may rebuild and the tree is locked here.
+      if (_isScrubbing) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => controller._changed(),
+        );
+      }
+    }
     _controller.removeListener(_onScroll);
     _controller.dispose();
     _internalFocusNode?.dispose();
@@ -395,6 +543,8 @@ class _RulerScrubberState extends State<RulerScrubber> {
         ? raw
         : widget.min + ((raw - widget.min) / step).round() * step;
 
+    if (_allowed.isNotEmpty) return _nearestAllowed(raw);
+
     return snapToTargets(
       onGrid.clamp(widget.min, widget.max),
       widget.snapTargets,
@@ -414,13 +564,18 @@ class _RulerScrubberState extends State<RulerScrubber> {
   /// Runs the ruler to an offset it was sent to from somewhere other than the
   /// finger, keeping the run off [RulerScrubber.onChanged].
   void _settleTo(double offset) {
+    if (widget.settleDuration == Duration.zero ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false)) {
+      _jumpTo(offset);
+      return;
+    }
     final token = ++_settleToken;
     _isSettling = true;
     _controller
         .animateTo(
           offset,
-          duration: kRulerSettleDuration,
-          curve: Curves.easeOutCubic,
+          duration: widget.settleDuration,
+          curve: widget.settleCurve,
         )
         .whenComplete(() {
           // A run that was interrupted is not the run that is under way.
@@ -448,9 +603,28 @@ class _RulerScrubberState extends State<RulerScrubber> {
     }
 
     final value = _valueOf(_controller.offset);
+    if (_isScrubbing) {
+      if (tick != previousTick) widget.onTick?.call(value);
+      _checkLimit(value);
+    }
     if (value == widget.value) return;
 
     widget.onChanged(value);
+  }
+
+  bool _atLimit(double value) => _allowed.isEmpty
+      ? value == _lowest || value == _highest
+      : value == _allowed.first || value == _allowed.last;
+
+  void _checkLimit(double value) {
+    final atLimit = _atLimit(value);
+    if (atLimit &&
+        !_isAtLimit &&
+        widget.limitFeedback &&
+        widget.enableFeedback) {
+      HapticFeedback.heavyImpact();
+    }
+    _isAtLimit = atLimit;
   }
 
   void _tickFeedback(int from, int to) {
@@ -469,6 +643,17 @@ class _RulerScrubberState extends State<RulerScrubber> {
   /// coast after a flick still counts as scrubbing, so the card stays lit
   /// until the ruler is actually still.
   void _onScrollNotification(ScrollNotification notification) {
+    // Physics swapped mid-scrub (`enabled`) ends it from inside layout, where
+    // neither this widget nor a callback's owner may rebuild.
+    if (!_isSettling &&
+        SchedulerBinding.instance.schedulerPhase ==
+            SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onScrollNotification(notification);
+      });
+      return;
+    }
+
     // A finger landing on a ruler still running to a value takes it over.
     if (notification is ScrollStartNotification &&
         notification.dragDetails != null) {
@@ -490,8 +675,12 @@ class _RulerScrubberState extends State<RulerScrubber> {
     }
 
     if (isScrubbing == _isScrubbing) return;
-    if (isScrubbing) widget.onChangeStart?.call(_valueOf(_controller.offset));
-    setState(() => _isScrubbing = isScrubbing);
+    if (isScrubbing) {
+      final value = _valueOf(_controller.offset);
+      _isAtLimit = _atLimit(value);
+      widget.onChangeStart?.call(value);
+    }
+    _setScrubbing(isScrubbing);
     // Not from inside the notification: the scroll position is still in the
     // middle of going idle, and a run begun there is cancelled by it.
     if (!isScrubbing) _scheduleRest();
@@ -548,7 +737,10 @@ class _RulerScrubberState extends State<RulerScrubber> {
 
   /// One press of an arrow key, or of the accessibility increase/decrease
   /// action.
-  double get _nudge => widget.step ?? (_span * kRulerKeyNudgeFraction);
+  double get _nudge =>
+      widget.nudgeStep ?? widget.step ?? (_span * kRulerKeyNudgeFraction);
+
+  double get _pageStride => widget.pageStep ?? _nudge * kRulerPageNudgeMultiple;
 
   void _nudgeBy(double delta) => _commit(_nudged(delta));
 
@@ -557,6 +749,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
   /// otherwise hold the keyboard on it for good.
   double _nudged(double delta) {
     final current = widget.value.clamp(widget.min, widget.max);
+    if (_allowed.isNotEmpty) return _nudgedAllowed(current, delta);
     final threshold = widget.snapThreshold ?? _tickStep;
     final next = snapToTargets(
       _snap(current + delta).clamp(_lowest, _highest),
@@ -574,7 +767,26 @@ class _RulerScrubberState extends State<RulerScrubber> {
     return _snap(current + delta.sign * math.max(delta.abs(), reach));
   }
 
-  void _moveTo(double target) => _commit(_snap(target));
+  /// A nudge along [RulerScrubber.allowedValues]: one entry per nudge.
+  double _nudgedAllowed(double current, double delta) {
+    final beyond = delta > 0
+        ? _allowed.where((v) => v > current).toList()
+        : _allowed.reversed.where((v) => v < current).toList();
+    // Past the last one there is nowhere to go; the nearest would be backwards.
+    if (beyond.isEmpty) return current;
+    final count = _nudge > 0 ? math.max(1, (delta.abs() / _nudge).round()) : 1;
+    return beyond[math.min(count, beyond.length) - 1];
+  }
+
+  /// Stops a coast, which would otherwise overwrite a move made during it.
+  void _stopCoast() {
+    if (_isScrubbing && !_isFineScrubbing) {
+      _controller.jumpTo(_controller.offset);
+    }
+  }
+
+  void _moveTo(double target) =>
+      _commit(_allowed.isEmpty ? _snap(target) : _nearestAllowed(target));
 
   void _commit(double target) {
     final value = target.clamp(_lowest, _highest);
@@ -582,6 +794,57 @@ class _RulerScrubberState extends State<RulerScrubber> {
 
     widget.onChanged(value);
     widget.onChangeEnd?.call(value);
+  }
+
+  // ── Step buttons ───────────────────────────────────────────────────────
+
+  /// What the current press of a step button last reported.
+  double? _buttonValue;
+
+  void _buttonStart() {
+    _focusNode.requestFocus();
+    _stopCoast();
+    _buttonValue = null;
+  }
+
+  void _buttonStep(double direction) {
+    final value = _nudged(_nudge * direction).clamp(_lowest, _highest);
+    if (value == widget.value) return;
+    // Started by the first move, so a press at an end reports nothing at all.
+    if (_buttonValue == null) {
+      widget.onChangeStart?.call(widget.value.clamp(_lowest, _highest));
+    }
+    _buttonValue = value;
+    if (widget.enableFeedback) HapticFeedback.selectionClick();
+    widget.onChanged(value);
+  }
+
+  void _buttonEnd() {
+    final value = _buttonValue;
+    if (value != null) widget.onChangeEnd?.call(value);
+  }
+
+  /// The card between its two buttons. The one that lowers the value is on the
+  /// side the ruler's low end is on, whatever the text direction.
+  Widget _withStepButtons(Widget card, Color color) {
+    Widget button(double direction) => RulerStepButton(
+      icon: direction < 0 ? Icons.remove : Icons.add,
+      color: color,
+      enabled: widget.enabled,
+      onStart: _buttonStart,
+      onStep: () => _buttonStep(direction),
+      onEnd: _buttonEnd,
+    );
+    final ends = [button(-1), button(1)];
+    final ordered = widget.reverse ? ends.reversed.toList() : ends;
+    final children = [
+      ordered.first,
+      Flexible(fit: _vertical ? FlexFit.loose : FlexFit.tight, child: card),
+      ordered.last,
+    ];
+    return _vertical
+        ? Column(mainAxisSize: MainAxisSize.min, children: children)
+        : Row(textDirection: TextDirection.ltr, children: children);
   }
 
   /// Puts a value the keyboard asked for onto the grid the scrub reports on,
@@ -594,11 +857,16 @@ class _RulerScrubberState extends State<RulerScrubber> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (!widget.enabled) return KeyEventResult.ignored;
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+    final keyboard = HardwareKeyboard.instance;
+    // Ctrl, Alt and Meta chords are shortcuts, such as the browser's own back.
+    if ((event is! KeyDownEvent && event is! KeyRepeatEvent) ||
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed) {
       return KeyEventResult.ignored;
     }
 
-    final stride = _nudge * kRulerPageNudgeMultiple;
+    final stride = _pageStride;
     // Left and right follow what is on screen; up and down keep their sense.
     final across = widget.reverse && !_vertical ? -_nudge : _nudge;
     switch (event.logicalKey) {
@@ -650,7 +918,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
 
   void _reset() {
     _focusNode.requestFocus();
-    _commit(widget.resetValue!);
+    _commit(_nearestAllowed(widget.resetValue!));
   }
 
   void _startFine(LongPressStartDetails details) {
@@ -661,8 +929,10 @@ class _RulerScrubberState extends State<RulerScrubber> {
     _isFineScrubbing = true;
     _fineOrigin = _controller.offset;
     if (widget.enableFeedback) HapticFeedback.selectionClick();
-    widget.onChangeStart?.call(_valueOf(_fineOrigin));
-    setState(() => _isScrubbing = true);
+    final value = _valueOf(_fineOrigin);
+    _isAtLimit = _atLimit(value);
+    widget.onChangeStart?.call(value);
+    _setScrubbing(true);
   }
 
   void _moveFine(LongPressMoveUpdateDetails details) {
@@ -677,7 +947,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
     if (!_isFineScrubbing) return;
     _isFineScrubbing = false;
     widget.onChangeEnd?.call(_valueOf(_controller.offset));
-    setState(() => _isScrubbing = false);
+    _setScrubbing(false);
     _scheduleRest();
   }
 
@@ -704,12 +974,14 @@ class _RulerScrubberState extends State<RulerScrubber> {
   /// The gesture layer, wrapped in whatever extra gestures were asked for.
   Widget _gestures(BuildContext context, double extent) {
     Widget layer = RulerGestureLayer(
+      key: _layerKey,
       controller: _controller,
       travel: _travel,
       crossExtent: _stripHeight,
       viewportExtent: extent,
       axis: widget.axis,
       reverse: widget.reverse,
+      enableMouse: widget.enableMouse,
       physics: widget.enabled ? _physics : const NeverScrollableScrollPhysics(),
     );
     final tap = widget.tapToSelect;
@@ -729,16 +1001,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
       );
     }
     if (widget.enableMouse) {
-      layer = Listener(
-        onPointerSignal: _onPointerSignal,
-        child: ScrollConfiguration(
-          behavior: ScrollConfiguration.of(context).copyWith(
-            scrollbars: false,
-            dragDevices: PointerDeviceKind.values.toSet(),
-          ),
-          child: layer,
-        ),
-      );
+      layer = Listener(onPointerSignal: _onPointerSignal, child: layer);
     }
     return layer;
   }
@@ -771,6 +1034,18 @@ class _RulerScrubberState extends State<RulerScrubber> {
       parent: base,
       velocityScale: widget.flingVelocityScale,
     );
+  }
+
+  List<RulerZone> get _zones {
+    final color = widget.unselectableColor;
+    if (color == null) return widget.zones;
+    return [
+      ...widget.zones,
+      if (_lowest > widget.min)
+        RulerZone(start: widget.min, end: _lowest, color: color),
+      if (_highest < widget.max)
+        RulerZone(start: _highest, end: widget.max, color: color),
+    ];
   }
 
   Widget _needle(RulerScrubberStyle style) {
@@ -830,6 +1105,14 @@ class _RulerScrubberState extends State<RulerScrubber> {
                   majorColor: style.majorTickColor,
                   labelFormat: _labelFormat,
                   majorTickEvery: widget.majorTickEvery,
+                  mediumTickEvery: widget.mediumTickEvery,
+                  tickColor: widget.tickColor,
+                  fillFrom: widget.fillFrom,
+                  fillColor:
+                      widget.fillColor ??
+                      style.activeBorderColor.withValues(
+                        alpha: kRulerFillOpacity,
+                      ),
                   labelEvery: widget.labelEvery ?? widget.majorTickEvery,
                   labelStyle: style.labelStyle,
                   minValue: widget.min,
@@ -839,7 +1122,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
                   textDirection: Directionality.of(context),
                   fadeEdges: widget.fadeEdges,
                   axis: widget.axis,
-                  zones: widget.zones,
+                  zones: _zones,
                   markers: widget.markers,
                   tickMetrics: widget.tickMetrics,
                   reverse: widget.reverse,
@@ -856,11 +1139,17 @@ class _RulerScrubberState extends State<RulerScrubber> {
                 ),
               ],
             );
-            return unbounded ? SizedBox(height: extent, child: strip) : strip;
+            // Always wrapped, so that a parent going from unbounded to bounded
+            // does not rebuild the scroll view from scratch.
+            return SizedBox(height: unbounded ? extent : null, child: strip);
           },
         ),
       ),
     );
+
+    if (widget.showStepButtons) {
+      scrubber = _withStepButtons(scrubber, style.majorTickColor);
+    }
 
     // Only when it is off, so the ordinary case costs no saved layer.
     if (!widget.enabled) {
@@ -882,19 +1171,24 @@ class _RulerScrubberState extends State<RulerScrubber> {
         canRequestFocus: widget.enabled,
         onKeyEvent: _onKey,
         onFocusChange: (hasFocus) => setState(() => _isFocused = hasFocus),
-        child: NotificationListener<ScrollNotification>(
-          onNotification: (notification) {
-            _onScrollNotification(notification);
-            return false;
-          },
-          child: Listener(
-            onPointerDown: _onPointerDown,
-            onPointerUp: _onPointerUp,
-            onPointerCancel: (event) {
-              _endFine();
-              _onPointerUp(event);
+        // The ruler's own scrolling is its business: let through, it would
+        // tint an app bar or pull a refresh indicator above it.
+        child: NotificationListener<ScrollMetricsNotification>(
+          onNotification: (_) => true,
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              _onScrollNotification(notification);
+              return true;
             },
-            child: scrubber,
+            child: Listener(
+              onPointerDown: _onPointerDown,
+              onPointerUp: _onPointerUp,
+              onPointerCancel: (event) {
+                _endFine();
+                _onPointerUp(event);
+              },
+              child: scrubber,
+            ),
           ),
         ),
       ),

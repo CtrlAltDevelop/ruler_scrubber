@@ -106,3 +106,12 @@ const double kRulerVerticalLabelWidth = 28;
 
 /// Length a vertical ruler takes when its parent gives it no height to fill.
 const double kRulerVerticalFallbackExtent = 200;
+
+/// Side of one of the square buttons beside the ruler.
+const double kRulerStepButtonSize = 48;
+
+/// How often a held step button moves once it is repeating.
+const Duration kRulerRepeatInterval = Duration(milliseconds: 80);
+
+/// Opacity of the default fill of `RulerScrubber.fillFrom`.
+const double kRulerFillOpacity = 0.18;
