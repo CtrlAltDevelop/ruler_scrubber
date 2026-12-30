@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -278,6 +279,10 @@ class _RulerScrubberState extends State<RulerScrubber> {
     initialScrollOffset: _offsetOf(widget.value),
   );
 
+  /// Moves the scroll view, position and all, when what wraps it changes —
+  /// `enabled`, or an optional gesture — instead of building a second one.
+  final GlobalKey _layerKey = GlobalKey();
+
   FocusNode? _internalFocusNode;
   FocusNode get _focusNode =>
       widget.focusNode ?? (_internalFocusNode ??= FocusNode());
@@ -329,6 +334,13 @@ class _RulerScrubberState extends State<RulerScrubber> {
   @override
   void didUpdateWidget(RulerScrubber oldWidget) {
     super.didUpdateWidget(oldWidget);
+
+    // The long press that would end a fine scrub goes with its recognizer.
+    if (_isFineScrubbing && (!widget.enabled || !widget.longPressFineScrub)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _endFine();
+      });
+    }
 
     // A scrub owns the ruler until it stops: running towards the value the
     // parent echoes back would fight the finger.
@@ -414,6 +426,10 @@ class _RulerScrubberState extends State<RulerScrubber> {
   /// Runs the ruler to an offset it was sent to from somewhere other than the
   /// finger, keeping the run off [RulerScrubber.onChanged].
   void _settleTo(double offset) {
+    if (MediaQuery.maybeDisableAnimationsOf(context) ?? false) {
+      _jumpTo(offset);
+      return;
+    }
     final token = ++_settleToken;
     _isSettling = true;
     _controller
@@ -469,6 +485,17 @@ class _RulerScrubberState extends State<RulerScrubber> {
   /// coast after a flick still counts as scrubbing, so the card stays lit
   /// until the ruler is actually still.
   void _onScrollNotification(ScrollNotification notification) {
+    // Physics swapped mid-scrub (`enabled`) ends it from inside layout, where
+    // neither this widget nor a callback's owner may rebuild.
+    if (!_isSettling &&
+        SchedulerBinding.instance.schedulerPhase ==
+            SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _onScrollNotification(notification);
+      });
+      return;
+    }
+
     // A finger landing on a ruler still running to a value takes it over.
     if (notification is ScrollStartNotification &&
         notification.dragDetails != null) {
@@ -594,7 +621,12 @@ class _RulerScrubberState extends State<RulerScrubber> {
 
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
     if (!widget.enabled) return KeyEventResult.ignored;
-    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+    final keyboard = HardwareKeyboard.instance;
+    // Ctrl, Alt and Meta chords are shortcuts, such as the browser's own back.
+    if ((event is! KeyDownEvent && event is! KeyRepeatEvent) ||
+        keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed) {
       return KeyEventResult.ignored;
     }
 
@@ -704,12 +736,14 @@ class _RulerScrubberState extends State<RulerScrubber> {
   /// The gesture layer, wrapped in whatever extra gestures were asked for.
   Widget _gestures(BuildContext context, double extent) {
     Widget layer = RulerGestureLayer(
+      key: _layerKey,
       controller: _controller,
       travel: _travel,
       crossExtent: _stripHeight,
       viewportExtent: extent,
       axis: widget.axis,
       reverse: widget.reverse,
+      enableMouse: widget.enableMouse,
       physics: widget.enabled ? _physics : const NeverScrollableScrollPhysics(),
     );
     final tap = widget.tapToSelect;
@@ -729,16 +763,7 @@ class _RulerScrubberState extends State<RulerScrubber> {
       );
     }
     if (widget.enableMouse) {
-      layer = Listener(
-        onPointerSignal: _onPointerSignal,
-        child: ScrollConfiguration(
-          behavior: ScrollConfiguration.of(context).copyWith(
-            scrollbars: false,
-            dragDevices: PointerDeviceKind.values.toSet(),
-          ),
-          child: layer,
-        ),
-      );
+      layer = Listener(onPointerSignal: _onPointerSignal, child: layer);
     }
     return layer;
   }
@@ -856,7 +881,9 @@ class _RulerScrubberState extends State<RulerScrubber> {
                 ),
               ],
             );
-            return unbounded ? SizedBox(height: extent, child: strip) : strip;
+            // Always wrapped, so that a parent going from unbounded to bounded
+            // does not rebuild the scroll view from scratch.
+            return SizedBox(height: unbounded ? extent : null, child: strip);
           },
         ),
       ),
@@ -882,19 +909,24 @@ class _RulerScrubberState extends State<RulerScrubber> {
         canRequestFocus: widget.enabled,
         onKeyEvent: _onKey,
         onFocusChange: (hasFocus) => setState(() => _isFocused = hasFocus),
-        child: NotificationListener<ScrollNotification>(
-          onNotification: (notification) {
-            _onScrollNotification(notification);
-            return false;
-          },
-          child: Listener(
-            onPointerDown: _onPointerDown,
-            onPointerUp: _onPointerUp,
-            onPointerCancel: (event) {
-              _endFine();
-              _onPointerUp(event);
+        // The ruler's own scrolling is its business: let through, it would
+        // tint an app bar or pull a refresh indicator above it.
+        child: NotificationListener<ScrollMetricsNotification>(
+          onNotification: (_) => true,
+          child: NotificationListener<ScrollNotification>(
+            onNotification: (notification) {
+              _onScrollNotification(notification);
+              return true;
             },
-            child: scrubber,
+            child: Listener(
+              onPointerDown: _onPointerDown,
+              onPointerUp: _onPointerUp,
+              onPointerCancel: (event) {
+                _endFine();
+                _onPointerUp(event);
+              },
+              child: scrubber,
+            ),
           ),
         ),
       ),
