@@ -152,7 +152,7 @@ class _RulerTicksState extends State<RulerTicks> {
   /// Laying text out is the expensive half of drawing it, and a scrub redraws
   /// the same handful of numbers at the same handful of opacities frame after
   /// frame — so each one is laid out once and then only painted.
-  final Map<String, TextPainter> _labels = {};
+  final Map<_LabelKey, TextPainter> _labels = {};
 
   /// The tick paints, held here because a parent rebuilding on every
   /// `onChanged` makes a new painter each frame of a scrub.
@@ -219,6 +219,10 @@ class _RulerTicksState extends State<RulerTicks> {
   }
 }
 
+/// What a laid-out label says, how faded it is and its own colour, if any. A
+/// record, so looking one up builds no string.
+typedef _LabelKey = (String text, int fadeStep, Color? tint);
+
 /// The minor and major tick paints, with what their gradients were built for.
 class _TickPaints {
   Object? key;
@@ -266,7 +270,7 @@ class _RulerTicksPainter extends CustomPainter {
   final TextDirection textDirection;
   final bool fadeEdges;
   final Axis axis;
-  final Map<String, TextPainter> labels;
+  final Map<_LabelKey, TextPainter> labels;
   final List<RulerZone> zones;
   final List<RulerMarker> markers;
   final RulerTickMetrics tickMetrics;
@@ -324,7 +328,7 @@ class _RulerTicksPainter extends CustomPainter {
   /// A label laid out at one of [_kLabelFadeSteps] opacities, reused across
   /// frames whenever the same number comes round at the same fade.
   TextPainter _label(String text, int fadeStep, [Color? tint]) {
-    final key = '$fadeStep ${tint?.toARGB32()} $text';
+    final key = (text, fadeStep, tint);
     final cached = labels[key];
     if (cached != null) return cached;
 
