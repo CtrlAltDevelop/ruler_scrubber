@@ -144,6 +144,17 @@ setting it from anywhere other than the ruler runs the ruler to it.
 | `reverse` | `bool` | Values grow right to left, or bottom to top. |
 | `resetValue` | `double?` | The value a double tap sets. |
 | `longPressFineScrub`, `fineScrubFactor` | `bool`, `double` | Hold, then drag, to move more slowly (10x by default). |
+| `controller` | `RulerScrubberController?` | Move, nudge and focus from code; hear when a scrub starts and stops. |
+| `showStepButtons` | `bool` | Minus and plus buttons at the ends; hold to repeat. |
+| `allowedValues` | `List<double>` | The only values that can be chosen. |
+| `nudgeStep`, `pageStep` | `double?` | Strides of one key press or button, and of Page Up/Down. |
+| `fillFrom`, `fillColor` | `double?`, `Color?` | Fill a band from a value to the needle. |
+| `unselectableColor` | `Color?` | Shade outside the selectable range. |
+| `tickColor` | `Color? Function(double)?` | Colour single ticks by value. |
+| `mediumTickEvery` | `int?` | A third, middle tick height. |
+| `onTick` | `ValueChanged<double>?` | A scrub moved onto another tick. |
+| `limitFeedback` | `bool` | Thump on reaching an end. |
+| `settleDuration`, `settleCurve` | `Duration`, `Curve` | The run to a value set from outside. |
 | `style` | `RulerScrubberStyle?` | Colours, card shape and shadows. Defaults to the ambient `ThemeData`. |
 
 `tickStep` and `step` do different jobs and are worth setting separately.
@@ -215,10 +226,66 @@ RulerScrubber(
 )
 ```
 
+### Controller and step buttons
+
+```dart
+final controller = RulerScrubberController(); // dispose it with your State
+
+RulerScrubber(
+  // ...
+  controller: controller,
+  showStepButtons: true, // hold one to repeat
+  nudgeStep: 0.5,
+  pageStep: 5,
+)
+
+controller.moveTo(20);   // reports through onChanged, like a key press
+controller.nudge(-2);
+controller.focus();
+controller.addListener(() => print(controller.isScrubbing));
+```
+
+### Only certain values
+
+```dart
+RulerScrubber(
+  value: iso,
+  min: 100,
+  max: 6400,
+  tickStep: 100,
+  allowedValues: const [100, 200, 400, 800, 1600, 3200, 6400],
+  semanticLabel: 'ISO',
+  onChanged: (v) => setState(() => iso = v),
+)
+```
+
+### Fills, tick colours and curved scales
+
+```dart
+RulerScrubber(
+  value: exposure,
+  min: -3,
+  max: 3,
+  tickStep: 0.1,
+  mediumTickEvery: 5,
+  majorTickEvery: 10,
+  fillFrom: 0,                       // band from zero to the needle
+  selectableMax: 2,
+  unselectableColor: const Color(0x22000000),
+  tickColor: (v) => v < 0 ? const Color(0xFF3B5BFD) : null,
+  limitFeedback: true,
+  semanticLabel: 'Exposure',
+  onChanged: (v) => setState(() => exposure = v),
+)
+```
+
+`RulerScale.power(2)` gives the low end of a range more of the ruler, and,
+unlike `RulerScale.logarithmic`, starts from zero.
+
 ### In a form
 
 `RulerScrubberFormField` holds its own value and saves, validates and resets
-with the enclosing `Form`. It takes the core options of `RulerScrubber`.
+with the enclosing `Form`. It takes every option of `RulerScrubber`.
 
 ```dart
 RulerScrubberFormField(
@@ -331,6 +398,10 @@ It is reachable without a finger too. Give it focus — with `autofocus`, with a
 | `Page Up` / `Page Down` | ten nudges |
 | `Home` / `End` | to `min` / `max` |
 
+`nudgeStep` and `pageStep` change both strides, and `allowedValues` makes a
+nudge move to the next listed value. Chords with Ctrl, Alt or Meta are left to
+the app.
+
 A nudge is snapped onto the same grid and `snapTargets` a scrub reports on, so
 the keyboard cannot land on a value a drag never could. On a `reverse`
 horizontal ruler the left and right arrows follow what is on screen. The card takes
@@ -339,7 +410,8 @@ keyboard picks up where the finger left off.
 
 Scrubbing clicks once per tick via `HapticFeedback.selectionClick` — set
 `enableFeedback: false` to turn that off — and a ruler running to a value set
-elsewhere stays silent.
+elsewhere stays silent. That run is skipped altogether when the platform asks
+for reduced motion.
 
 ## Performance
 
@@ -352,7 +424,8 @@ the tick paint rather than a mask, which keeps a scrub off the compositor.
 
 ## Example
 
-[`example/`](example/) is a runnable app showing a price, a stepped percentage
+[`example/`](example/) is a runnable app showing a price with step buttons, a stepped
+percentage, an exposure control, an ISO picker driven by a controller
 and a scrubber styled from explicit tokens, in both brightnesses.
 
 ```sh
